@@ -6,6 +6,7 @@
 [![License: MIT/Apache-2.0](https://img.shields.io/badge/License-MIT%20or%20Apache--2.0-green.svg)](https://github.com/UniCraft-Foundation/UniCraft)
 
 UniCraft is an advanced, production-grade cross-platform engineering environment hosted at [https://github.com/UniCraft-Foundation/UniCraft](https://github.com/UniCraft-Foundation/UniCraft) that unifies three core engineering disciplines into a single native application:
+
 1. **SolidCraft** (MCAD): Parametric 3D mechanical computer-aided design, sheet metal, assemblies, and B-rep modeling.
 2. **PCBCraft** (ECAD): Printed circuit board design, schematics, routing, and layer stackups.
 3. **FieldCraft** (SIMS): Physics simulation, thermal, structural FEM, and fluid dynamics analysis.
@@ -62,5 +63,3 @@ Contributions and Pull Requests are welcome at [https://github.com/UniCraft-Foun
 ## License
 
 MIT OR Apache-2.0
-
->>>>>>> e9be948 (feat: initial UniCraft workspace with SolidCraft, PCBCraft, and FieldCraft integration)

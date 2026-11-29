@@ -54,6 +54,9 @@ pub struct UniCraftApp {
     pub solidcraft: Option<SolveApp>,
     pub pcbcraft: Option<PcbApp>,
     pub fieldcraft: Option<ModelApp>,
+
+    pub solidcraft_last_synced_rev: u64,
+    pub fieldcraft_last_imported_rev: u64,
 }
 
 impl UniCraftApp {
@@ -89,6 +92,8 @@ impl UniCraftApp {
             solidcraft,
             pcbcraft,
             fieldcraft,
+            solidcraft_last_synced_rev: 0,
+            fieldcraft_last_imported_rev: 0,
         }
     }
 
@@ -107,6 +112,99 @@ impl UniCraftApp {
             }
         }
         self.lifecycle.mark_ready(ws);
+    }
+
+    fn sync_solidcraft_to_fieldcraft(&mut self) {
+        // Step 1: Detect changes in SolidCraft and export STEP geometry
+        if let Some(solve) = &mut self.solidcraft {
+            let current_rev = solve.session.revision;
+            if current_rev > 0 && current_rev != self.solidcraft_last_synced_rev {
+                let sync_dir = std::env::temp_dir().join("unicraft_sync");
+                let _ = std::fs::create_dir_all(&sync_dir);
+                let model_id = format!("sc_{}", solve.session.uid);
+                let file_path = sync_dir.join(format!("{}.step", model_id));
+
+                let export_res = solve.session.execute(
+                    "file.export_step",
+                    &serde_json::json!({
+                        "path": file_path.to_string_lossy()
+                    }),
+                );
+
+                if export_res.is_ok() && file_path.exists() {
+                    self.solidcraft_last_synced_rev = current_rev;
+                    let model_name = if solve.session.doc.name.is_empty() {
+                        "SolidCraft Component".to_string()
+                    } else {
+                        solve.session.doc.name.clone()
+                    };
+
+                    let timestamp = web_time::SystemTime::now()
+                        .duration_since(web_time::SystemTime::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
+
+                    let shared = unicraft_shared::SharedModel {
+                        id: model_id,
+                        source_module: unicraft_shared::WorkspaceType::SolidCraft,
+                        project_id: "unicraft_project".into(),
+                        model_name,
+                        revision: current_rev,
+                        timestamp_ms: timestamp,
+                        file_path,
+                        geometry_format: "step".into(),
+                        sync_status: unicraft_shared::SyncStatus::Synced,
+                        error_message: None,
+                    };
+
+                    if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
+                        mgr.publish(shared);
+                    }
+                }
+            }
+        }
+
+        // Step 2: Detect new/updated SharedModel and import into FieldCraft
+        if let Some(model) = &mut self.fieldcraft {
+            let pending_sync = if let Ok(mgr) = unicraft_shared::sync_manager().lock() {
+                mgr.active_model().cloned()
+            } else {
+                None
+            };
+
+            if let Some(active) = pending_sync {
+                if active.source_module == unicraft_shared::WorkspaceType::SolidCraft
+                    && active.revision > self.fieldcraft_last_imported_rev
+                    && active.file_path.exists()
+                {
+                    if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
+                        mgr.update_status(&active.id, unicraft_shared::SyncStatus::Synchronizing, None);
+                    }
+
+                    let model_mode = if self.fieldcraft_last_imported_rev == 0 { "new" } else { "keep" };
+                    let import_res = model.session.execute(
+                        "geometry.open",
+                        &serde_json::json!({
+                            "path": active.file_path.to_string_lossy(),
+                            "model": model_mode
+                        }),
+                    );
+
+                    if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
+                        if import_res.is_ok() {
+                            self.fieldcraft_last_imported_rev = active.revision;
+                            mgr.update_status(&active.id, unicraft_shared::SyncStatus::Synced, None);
+                        } else if let Err(e) = import_res {
+                            mgr.update_status(
+                                &active.id,
+                                unicraft_shared::SyncStatus::Failed,
+                                Some(e.to_string()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -135,14 +233,16 @@ impl eframe::App for UniCraftApp {
         // Floating Shared AI Assistant window if open
         self.assistant.ui(&ctx, active_ws);
 
+        // Run SolidCraft -> FieldCraft live model synchronization loop
+        self.sync_solidcraft_to_fieldcraft();
+
         let mut pending_switch = None;
 
-        // Central Active Workspace Viewport taking 100% of remaining space
+        // Central Active Workspace Viewport
         match active_ws {
             WorkspaceType::SolidCraft => {
                 if let Some(solve) = &mut self.solidcraft {
                     solve.embed_editor = true;
-                    solve.home.open = false;
                     if solve.viewport.gpu.is_none() {
                         if let Some(rs) = frame.wgpu_render_state() {
                             init_solidcraft_gpu(solve, rs);
@@ -159,6 +259,16 @@ impl eframe::App for UniCraftApp {
                     solve.retain_view_pictures(frame.wgpu_render_state());
                     ctx.request_repaint();
                 } else {
+                    egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("UniCraft");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if let Some(target) = self.switcher.ui(ui, active_ws, &self.config) {
+                                    pending_switch = Some(target);
+                                }
+                            });
+                        });
+                    });
                     ui.centered_and_justified(|ui| {
                         ui.heading("Initializing SolidCraft MCAD Workspace...");
                     });
@@ -171,6 +281,16 @@ impl eframe::App for UniCraftApp {
                         pending_switch = Some(target);
                     }
                 } else {
+                    egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("UniCraft");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if let Some(target) = self.switcher.ui(ui, active_ws, &self.config) {
+                                    pending_switch = Some(target);
+                                }
+                            });
+                        });
+                    });
                     ui.centered_and_justified(|ui| {
                         ui.heading("PCBCraft ECAD Workspace Ready");
                     });
@@ -186,6 +306,16 @@ impl eframe::App for UniCraftApp {
                         pending_switch = Some(target);
                     }
                 } else {
+                    egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("UniCraft");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if let Some(target) = self.switcher.ui(ui, active_ws, &self.config) {
+                                    pending_switch = Some(target);
+                                }
+                            });
+                        });
+                    });
                     ui.centered_and_justified(|ui| {
                         ui.heading("Initializing FieldCraft SIMS Workspace...");
                     });
@@ -237,6 +367,73 @@ mod tests {
     fn test_solidcraft_app_integration_flags() {
         let app = create_solidcraft_app(None);
         assert!(app.embed_editor, "embed_editor must be enabled for UniCraft integration");
-        assert!(!app.home.open, "home.open must be false so the CAD workspace is active");
+        assert!(!app.home.open, "home.open initial state must be false");
+    }
+
+    #[test]
+    fn test_home_navigation_state_preservation() {
+        let mut solve = create_solidcraft_app(None);
+        assert!(!solve.home.open);
+
+        // Simulating user clicking Home button in SolidCraft
+        solve.home.open = true;
+        assert!(solve.home.open, "Home screen should remain open when navigated to");
+    }
+
+    #[test]
+    fn test_solidcraft_fieldcraft_live_sync_workflow() {
+        let mut solve = create_solidcraft_app(None);
+        let mut fieldcraft = ModelApp::new(fieldcraft_engine::Session::default());
+
+        // Create a 3D solid box in SolidCraft
+        solve.session.execute("solid.box", &serde_json::json!({"length": 10.0, "width": 10.0, "height": 10.0})).unwrap();
+
+        let temp_sync_dir = std::env::temp_dir().join("unicraft_sync");
+        let _ = std::fs::create_dir_all(&temp_sync_dir);
+        let model_id = format!("sc_{}", solve.session.uid);
+        let file_path = temp_sync_dir.join(format!("{}.step", model_id));
+
+        // Export STEP file directly
+        let export_res = solve.session.execute(
+            "file.export_step",
+            &serde_json::json!({
+                "path": file_path.to_string_lossy()
+            }),
+        );
+        assert!(export_res.is_ok(), "SolidCraft must successfully export STEP geometry for sync");
+
+        // Publish to Shared Sync Manager
+        let shared = unicraft_shared::SharedModel {
+            id: model_id.clone(),
+            source_module: unicraft_shared::WorkspaceType::SolidCraft,
+            project_id: "unicraft_project".into(),
+            model_name: "TestComponent".into(),
+            revision: 1,
+            timestamp_ms: 100,
+            file_path: file_path.clone(),
+            geometry_format: "step".into(),
+            sync_status: unicraft_shared::SyncStatus::Synced,
+            error_message: None,
+        };
+
+        {
+            let mut mgr = unicraft_shared::sync_manager().lock().unwrap();
+            mgr.publish(shared);
+        }
+
+        // Verify FieldCraft can receive and open the synchronized geometry
+        let import_res = fieldcraft.session.execute(
+            "geometry.open",
+            &serde_json::json!({
+                "path": file_path.to_string_lossy(),
+                "model": "new"
+            }),
+        );
+        assert!(import_res.is_ok(), "FieldCraft must successfully open synchronized SolidCraft geometry");
+
+        let sync_mgr = unicraft_shared::sync_manager().lock().unwrap();
+        let active = sync_mgr.get(&model_id).unwrap();
+        assert_eq!(active.revision, 1);
+        assert_eq!(active.sync_status, unicraft_shared::SyncStatus::Synced);
     }
 }

@@ -77,7 +77,7 @@ pub fn draw_workspace_icon_fallback(ui: &mut Ui, workspace: WorkspaceType, rect:
     }
 }
 
-pub fn draw_workspace_icon(ui: &mut Ui, workspace: WorkspaceType, rect: Rect, active: bool) {
+pub fn draw_workspace_icon(ui: &mut Ui, workspace: WorkspaceType, rect: Rect, _active: bool) {
     let painter = ui.painter();
     let center = rect.center();
     let side = rect.width().min(rect.height());
@@ -99,7 +99,7 @@ pub fn module_switcher_pills(active_ws: WorkspaceType) -> Vec<solidcraft_ui_kit:
     let mut pills = Vec::new();
 
     for &ws in &WorkspaceType::ALL {
-        let is_active = (ws == active_ws);
+        let is_active = ws == active_ws;
 
         let (id, icon) = match ws {
             WorkspaceType::SolidCraft => ("ws:SolidCraft", "solidcraft"),
