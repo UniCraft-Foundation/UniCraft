@@ -621,11 +621,12 @@ mod tests {
         fieldcraft
             .session
             .execute(
-                "model.section.solid",
+                "model.section.create",
                 &serde_json::json!({
                     "name": "Body1_sec",
                     "set": "Body1",
-                    "material": "Aluminium"
+                    "material": "Aluminium",
+                    "kind": {"type": "solid"}
                 }),
             )
             .unwrap();
