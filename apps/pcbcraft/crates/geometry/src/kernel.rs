@@ -116,8 +116,10 @@ pub(crate) fn write(part_name: &str, bodies: &[(&str, &KernelBody)]) -> Result<S
         bodies,
         |body| body.0.to_record().map(|(record, _)| record),
         |records| {
-            let list =
-                records.iter().map(|(name, record)| ExportBody { name: (*name).to_string(), record, color: None, faces: Vec::new(), layer: String::new() }).collect();
+            let list = records
+                .iter()
+                .map(|(name, record)| ExportBody { name: (*name).to_string(), record, color: None, faces: Vec::new(), layer: String::new() })
+                .collect();
             solidcore_step::write::product::bodies(list, &header).map_err(export_error)
         },
     )

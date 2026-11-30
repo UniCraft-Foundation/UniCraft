@@ -78,9 +78,7 @@ fn list<R>(
     (_width, close): (f32, Close),
     add: impl FnOnce(&mut crate::ModelApp, &mut Ui) -> R,
 ) -> Option<egui::Rect> {
-    hang(app, ui, key, anchor, close, |app, ui| {
-        kit::Menu::frame().show(ui, |ui| add(app, ui)).inner
-    }).map(|r| r.response.rect)
+    hang(app, ui, key, anchor, close, |app, ui| kit::Menu::frame().show(ui, |ui| add(app, ui)).inner).map(|r| r.response.rect)
 }
 
 /// As [`menu`], for content that draws its own surface (the kit's workspace menu, the ribbon's

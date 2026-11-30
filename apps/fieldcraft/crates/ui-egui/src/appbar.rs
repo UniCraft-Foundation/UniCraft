@@ -221,32 +221,20 @@ fn bar(app: &mut ModelApp, ui: &mut egui::Ui, r: Rect, content: Rect) {
         (offer.right(), false)
     };
 
-    if let Some(active) = unicraft_shared::sync_manager()
-        .lock()
-        .ok()
-        .and_then(|mgr| mgr.active_model().cloned())
-    {
+    if let Some(active) = unicraft_shared::sync_manager().lock().ok().and_then(|mgr| mgr.active_model().cloned()) {
         let (bg_color, text_color, label) = match active.sync_status {
-            unicraft_shared::SyncStatus::Synced => (
-                egui::Color32::from_rgb(20, 50, 35),
-                egui::Color32::from_rgb(100, 220, 150),
-                format!("✓ Synced ({})", active.model_name),
-            ),
-            unicraft_shared::SyncStatus::Synchronizing => (
-                egui::Color32::from_rgb(20, 40, 60),
-                egui::Color32::from_rgb(120, 190, 255),
-                "⟳ Syncing...".into(),
-            ),
-            unicraft_shared::SyncStatus::UpdateAvailable => (
-                egui::Color32::from_rgb(60, 50, 10),
-                egui::Color32::from_rgb(255, 210, 100),
-                "⬆ Update Available".into(),
-            ),
-            unicraft_shared::SyncStatus::Failed => (
-                egui::Color32::from_rgb(60, 20, 20),
-                egui::Color32::from_rgb(255, 120, 120),
-                "⚠ Sync Failed".into(),
-            ),
+            unicraft_shared::SyncStatus::Synced => {
+                (egui::Color32::from_rgb(20, 50, 35), egui::Color32::from_rgb(100, 220, 150), format!("✓ Synced ({})", active.model_name))
+            }
+            unicraft_shared::SyncStatus::Synchronizing => {
+                (egui::Color32::from_rgb(20, 40, 60), egui::Color32::from_rgb(120, 190, 255), "⟳ Syncing...".into())
+            }
+            unicraft_shared::SyncStatus::UpdateAvailable => {
+                (egui::Color32::from_rgb(60, 50, 10), egui::Color32::from_rgb(255, 210, 100), "⬆ Update Available".into())
+            }
+            unicraft_shared::SyncStatus::Failed => {
+                (egui::Color32::from_rgb(60, 20, 20), egui::Color32::from_rgb(255, 120, 120), "⚠ Sync Failed".into())
+            }
         };
 
         let font = egui::FontId::proportional(11.5);
@@ -260,13 +248,7 @@ fn bar(app: &mut ModelApp, ui: &mut egui::Ui, r: Rect, content: Rect) {
             egui::Stroke::new(1.0, text_color.gamma_multiply(0.4)),
             egui::StrokeKind::Inside,
         );
-        ui.painter().text(
-            pill_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            font,
-            text_color,
-        );
+        ui.painter().text(pill_rect.center(), egui::Align2::CENTER_CENTER, label, font, text_color);
     }
     fill_overflow_rows(app, &mut out.overflow_items, !solve_drawn, !update_drawn);
     if let Some(action) = app_bar::overflow_menu(ui.ctx(), &out.overflow_items, out.overflow_button) {

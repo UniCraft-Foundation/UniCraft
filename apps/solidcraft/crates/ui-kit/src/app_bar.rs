@@ -815,10 +815,8 @@ pub fn paint_pcbcraft_mark(painter: &Painter, center: Pos2, size: f32) {
 pub fn paint_fieldcraft_mark(p: &Painter, c: Pos2) {
     const S: f32 = 11.0;
     const N: usize = 8;
-    const FRINGE: [(u8, u8, u8); 7] = [
-        (0x2c, 0x4f, 0xbf), (0x2f, 0x86, 0xe0), (0x22, 0xbc, 0xd8),
-        (0x3f, 0xc5, 0x84), (0xf0, 0xd1, 0x3a), (0xf2, 0x8a, 0x2b), (0xde, 0x3b, 0x2f),
-    ];
+    const FRINGE: [(u8, u8, u8); 7] =
+        [(0x2c, 0x4f, 0xbf), (0x2f, 0x86, 0xe0), (0x22, 0xbc, 0xd8), (0x3f, 0xc5, 0x84), (0xf0, 0xd1, 0x3a), (0xf2, 0x8a, 0x2b), (0xde, 0x3b, 0x2f)];
     const RADII: [f32; 6] = [1.28, 1.07, 0.87, 0.67, 0.47, 0.27];
     let at = |q: [f32; 3]| c + vec2((q[0] - q[1]) * 0.866 * S, ((q[0] + q[1]) * 0.5 - q[2]) * S);
     let faces: [([f32; 3], [f32; 3], [f32; 3], f32); 3] = [
@@ -855,34 +853,16 @@ pub fn paint_unicraft_mark(p: &Painter, center: Pos2) {
 
     let stroke_color = t.app_bar_text;
     let stroke = egui::Stroke::new(2.4, stroke_color);
-    let path = vec![
-        at(42.0, 38.94),
-        at(42.0, 167.41),
-        at(128.0, 217.06),
-        at(214.0, 167.41),
-        at(214.0, 38.94),
-    ];
+    let path = vec![at(42.0, 38.94), at(42.0, 167.41), at(128.0, 217.06), at(214.0, 167.41), at(214.0, 38.94)];
     p.add(egui::Shape::line(path, stroke));
 
     let top_fill = egui::Color32::from_rgb(0xF5, 0xA5, 0x24);
     let bl_fill = egui::Color32::from_rgb(0x3B, 0x82, 0xF6);
     let br_fill = egui::Color32::from_rgb(0x2A, 0x5B, 0xD7);
 
-    p.add(egui::Shape::convex_polygon(
-        vec![at(128.0, 51.94), at(177.5, 80.52), at(128.0, 109.1), at(78.5, 80.52)],
-        top_fill,
-        egui::Stroke::NONE,
-    ));
-    p.add(egui::Shape::convex_polygon(
-        vec![at(71.0, 93.51), at(120.5, 122.09), at(120.5, 179.24), at(71.0, 150.67)],
-        bl_fill,
-        egui::Stroke::NONE,
-    ));
-    p.add(egui::Shape::convex_polygon(
-        vec![at(135.5, 122.09), at(185.0, 93.51), at(185.0, 150.67), at(135.5, 179.24)],
-        br_fill,
-        egui::Stroke::NONE,
-    ));
+    p.add(egui::Shape::convex_polygon(vec![at(128.0, 51.94), at(177.5, 80.52), at(128.0, 109.1), at(78.5, 80.52)], top_fill, egui::Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![at(71.0, 93.51), at(120.5, 122.09), at(120.5, 179.24), at(71.0, 150.67)], bl_fill, egui::Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![at(135.5, 122.09), at(185.0, 93.51), at(185.0, 150.67), at(135.5, 179.24)], br_fill, egui::Stroke::NONE));
 }
 
 /// One application-bar chip (the link pills and Update draw through this one painter): a flat

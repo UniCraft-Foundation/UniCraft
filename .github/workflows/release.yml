@@ -94,7 +94,7 @@ jobs:
             "target/${{ matrix.target }}/release/${{ matrix.binary }}" \
             "dist/${{ matrix.binary }}"
 
-          cp README.md LICENSE-MIT dist/
+          cp README.md LICENSE-MIT LICENSE-APACHE dist/
 
           tar -czf "${{ matrix.archive }}" -C dist .
 
@@ -111,7 +111,7 @@ jobs:
             "target\${{ matrix.target }}\release\${{ matrix.binary }}" `
             "dist\"
 
-          Copy-Item README.md, LICENSE-MIT dist\
+          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE dist\
 
           Compress-Archive `
             -Path dist\* `

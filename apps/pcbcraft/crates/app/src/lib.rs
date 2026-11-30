@@ -232,11 +232,7 @@ fn utilities(ui: &mut Ui, width: f32, assistant: Option<(bool, bool)>) -> Utilit
         let show_text = width >= 600.0 || is_active;
         let icon_size = 18.0;
         let font = egui::FontId::proportional(12.0);
-        let text_w = if show_text {
-            ui.painter().layout_no_wrap(ws.name().to_string(), font.clone(), egui::Color32::WHITE).size().x
-        } else {
-            0.0
-        };
+        let text_w = if show_text { ui.painter().layout_no_wrap(ws.name().to_string(), font.clone(), egui::Color32::WHITE).size().x } else { 0.0 };
         let btn_w = if show_text { icon_size + 18.0 + text_w } else { 28.0 };
         let (rect, response) = ui.allocate_exact_size(egui::vec2(btn_w, 26.0), egui::Sense::click());
 
@@ -270,11 +266,7 @@ fn utilities(ui: &mut Ui, width: f32, assistant: Option<(bool, bool)>) -> Utilit
 
         if show_text {
             let text_pos = egui::pos2(icon_rect.right() + 4.0, rect.center().y - 6.0);
-            let text_color = if is_active {
-                egui::Color32::from_rgb(240, 245, 255)
-            } else {
-                egui::Color32::from_rgb(180, 190, 205)
-            };
+            let text_color = if is_active { egui::Color32::from_rgb(240, 245, 255) } else { egui::Color32::from_rgb(180, 190, 205) };
             ui.painter().text(text_pos, egui::Align2::LEFT_TOP, ws.name(), font, text_color);
         }
 

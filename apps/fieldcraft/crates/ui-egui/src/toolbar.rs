@@ -303,9 +303,7 @@ pub fn toolbar(app: &mut ModelApp, ui: &mut egui::Ui) {
         for (group, anchor) in anchors {
             let (Some(entries), Some(key)) = (panels.get(group), keys.get(group)) else { continue };
             // SolidCraft's panel drop-down: the kit's menu surface hanging from the panel's label.
-            let shown = crate::frame::surface_popup(app, ui, key, anchor, |app, ui| {
-                kit::Menu::frame().show(ui, |ui| dropdown(app, ui, entries))
-            });
+            let shown = crate::frame::surface_popup(app, ui, key, anchor, |app, ui| kit::Menu::frame().show(ui, |ui| dropdown(app, ui, entries)));
             if let Some(shown) = shown {
                 app.place("toolbar_dropdown", shown.response.rect);
             }
