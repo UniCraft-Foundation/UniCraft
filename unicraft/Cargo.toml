@@ -4,6 +4,17 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+[lints]
+workspace = true
+
+[lib]
+name = "unicraft"
+path = "src/lib.rs"
+
+[[bin]]
+name = "unicraft"
+path = "src/main.rs"
+
 [dependencies]
 unicraft-shared = { path = "../unicraft-shared" }
 

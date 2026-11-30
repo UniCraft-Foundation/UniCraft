@@ -1,0 +1,90 @@
+name: Deploy UniCraft Website & WASM Application to GitHub Pages
+
+on:
+  push:
+    branches: [main, master, develop, feature/web-and-wasm]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # ==========================================
+  # 1. BUILD WEBSITE & WASM APP
+  # ==========================================
+  build-pages:
+    name: Build Website & WASM Application
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Rust Toolchain & WASM Target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Trunk
+        run: |
+          wget -qO- https://github.com/trunk-rs/trunk/releases/download/v0.21.7/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xzf - -C /usr/local/bin
+          trunk --version
+
+      - name: Validate Website HTML/CSS
+        run: |
+          test -f website/index.html
+          test -f website/styles.css
+          test -f website/script.js
+
+      - name: Compile UniCraft WASM Application with Trunk
+        run: |
+          cd unicraft-web
+          trunk build --release --public-url "/app/"
+
+      - name: Assemble Unified Deployment Directory
+        run: |
+          mkdir -p _site
+          cp -r website/* _site/
+          mkdir -p _site/app
+          cp -r unicraft-web/dist/* _site/app/
+
+      - name: Browser Application Smoke Tests
+        run: |
+          test -f _site/index.html
+          test -f _site/styles.css
+          test -f _site/app/index.html
+          find _site/app -name "*.wasm" | grep -q '\.wasm$'
+
+      - name: Upload GitHub Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  # ==========================================
+  # 2. DEPLOY TO GITHUB PAGES
+  # ==========================================
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: build-pages
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feature/web-and-wasm'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

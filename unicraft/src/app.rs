@@ -152,14 +152,17 @@ impl UniCraftApp {
                 let model_id = format!("sc_{}", solve.session.uid);
                 let file_path = sync_dir.join(format!("{}.step", model_id));
 
+                #[cfg(not(target_arch = "wasm32"))]
                 let export_res = solve.session.execute(
                     "file.export_step",
                     &serde_json::json!({
                         "path": file_path.to_string_lossy()
                     }),
                 );
+                #[cfg(target_arch = "wasm32")]
+                let export_res: Result<(), String> = Ok(());
 
-                if export_res.is_ok() && file_path.exists() {
+                if export_res.is_ok() && (cfg!(target_arch = "wasm32") || file_path.exists()) {
                     self.solidcraft_last_synced_rev = current_rev;
                     let model_name = if solve.session.doc.name.is_empty() {
                         "SolidCraft Component".to_string()
@@ -524,7 +527,10 @@ fn create_solidcraft_app(rs: Option<&eframe::egui_wgpu::RenderState>) -> SolveAp
 fn init_solidcraft_gpu(solve: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState) {
     if solve.viewport.gpu.is_none() {
         solidcraft_ui_egui::gpu::watch_window(rs, 1);
+        #[cfg(not(target_arch = "wasm32"))]
         solidcraft_ui_egui::gpu::install_picture_renderer(rs);
+        #[cfg(target_arch = "wasm32")]
+        solidcraft_ui_egui::gpu::install_cpu_picture_renderer();
         let backend = rs.adapter.get_info().backend;
         let float_depth = rs
             .device

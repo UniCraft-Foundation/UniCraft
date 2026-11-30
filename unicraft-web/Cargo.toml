@@ -1,0 +1,32 @@
+[package]
+name = "unicraft-web"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "unicraft-web"
+path = "src/main.rs"
+
+[dependencies]
+unicraft = { path = "../unicraft" }
+unicraft-shared = { path = "../unicraft-shared" }
+egui = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+web-time = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { workspace = true, features = ["default_fonts", "wgpu", "persistence"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "Location", "Navigator",
+    "Storage", "console", "Performance"
+] }

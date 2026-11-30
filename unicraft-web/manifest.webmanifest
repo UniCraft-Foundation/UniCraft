@@ -1,0 +1,9 @@
+{
+  "name": "UniCraft Unified Engineering Suite",
+  "short_name": "UniCraft",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#12151B",
+  "theme_color": "#00A2E8",
+  "description": "Unified 3D Mechanical CAD, Circuit ECAD & Multiphysics Simulation Suite in WebAssembly"
+}
