@@ -1,0 +1,1946 @@
+//! Board selection and transform previews over resolved engine geometry; commands own edits.
+use crate::{
+    board_appearance::{CopperFocus, FootprintColors},
+    canvas_camera::{Camera, pointer_release},
+    editor_view::{BoardState, ViewInput},
+    preferences::Navigation,
+};
+use egui::{PointerButton, Pos2, Rect, Response, Sense, Ui, Vec2};
+use pcbcraft_chrome::board;
+use pcbcraft_engine::{
+    board::{
+        MAX_REFERENCE_OFFSET_NM, rotate as rotate_board,
+        setup::{LayerPurpose, Side},
+        view::{BoardView, CopperLayers, FootprintView, PadView},
+    },
+    schematic::{Point, rotate},
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A local transform draft retains its originating input authority until completion or cancellation.
+#[derive(Clone, Debug)]
+pub(super) struct Draft {
+    pub(super) source: ViewInput,
+    pub(super) footprint: String,
+    pub(super) position: Point,
+    pub(super) rotation: u16,
+    /// The side the footprint will be on; F flips it.
+    pub(super) bottom: bool,
+    origin: Point,
+    anchor: Point,
+    drag: bool,
+}
+
+/// A captured group of accepted assignments has preview geometry but no live placements.
+/// The engine revalidates the same component set and revision when the canvas commits it.
+#[derive(Clone, Debug)]
+pub(super) struct Placement {
+    pub(super) source: ViewInput,
+    pub(super) components: Vec<String>,
+    pub(super) candidate: std::sync::Arc<pcbcraft_engine::Project>,
+    /// Await the originating native host's first focused frame without starting a gesture there.
+    pub(super) handoff: bool,
+    pub(super) position: Point,
+    pub(super) rotation: u16,
+}
+
+/// A disposable marquee captures its view/revision and starting selection until release.
+#[derive(Clone, Debug)]
+pub(super) struct BoxDrag {
+    pub(super) source: ViewInput,
+    start: egui::Pos2,
+    base: pcbcraft_engine::board::clipboard::BoardSelection,
+    add: bool,
+    toggle: bool,
+    button: PointerButton,
+}
+
+/// A reference move owns input until its single release or placement click.
+#[derive(Clone, Debug)]
+pub(super) struct ReferenceDrag {
+    pub(super) source: ViewInput,
+    pub(super) footprint: String,
+    pub(super) offset: Point,
+    pub(super) appearance: Option<pcbcraft_engine::board::reference::Text>,
+    original: Point,
+    original_appearance: Option<pcbcraft_engine::board::reference::Text>,
+    anchor: Point,
+    rotation: u16,
+    bottom: bool,
+    dragging: bool,
+    physical: bool,
+}
+
+impl ReferenceDrag {
+    /// Capture local appearance and the pointer anchor independently of the footprint's physical pose.
+    fn new(source: ViewInput, footprint: &FootprintView<'_>, anchor: Point, dragging: bool) -> Self {
+        Self {
+            source,
+            footprint: footprint.id.clone(),
+            offset: footprint.reference_offset,
+            original: footprint.reference_offset,
+            appearance: footprint.reference_text.clone(),
+            original_appearance: footprint.reference_text.clone(),
+            anchor,
+            rotation: footprint.rotation,
+            bottom: footprint.bottom,
+            dragging,
+            physical: footprint.physical_reference,
+        }
+    }
+
+    /// Rotate generated print in board space, reversing the local turn for a mirrored bottom placement.
+    /// Retain the change with an in-progress move so completing it remains one authored transaction.
+    fn rotate_text(&mut self, degrees: u16) {
+        if degrees != 0 && self.physical {
+            let appearance = self.appearance.get_or_insert_with(Default::default);
+            let local = if self.bottom { (360 - degrees) % 360 } else { degrees };
+            appearance.rotation = Some((appearance.rotation.unwrap_or(0) + local) % 360);
+        }
+    }
+}
+
+/// Selection and authored intent are handled after the renderer releases its view/session borrows.
+#[derive(Default)]
+pub(super) struct Interaction {
+    pub(super) error: Option<(ViewInput, String)>,
+    pub(super) clipboard: Option<crate::board_clipboard::Action>,
+    pub(super) drawing_edit: Option<crate::board_drawing::Command>,
+    pub(super) zone_edit: Option<crate::board_drawing::Command>,
+    /// A validated outline command from the canvas's own open context menu.
+    pub(super) vertex_menu_edit: bool,
+    pub(super) track_edit: Option<crate::board_drawing::Command>,
+    pub(super) selection: Option<BTreeSet<String>>,
+    pub(super) inspection: Option<(pcbcraft_engine::board::Pad, egui::Modifiers)>,
+    pub(super) extend_inspection: bool,
+    pub(super) items: Option<pcbcraft_engine::board::clipboard::BoardSelection>,
+    pub(super) edit: Option<Draft>,
+    pub(super) reference_edit: Option<ReferenceDrag>,
+    pub(super) reference_pick: Option<String>,
+    pub(super) placement: Option<Placement>,
+}
+
+/// Keep world-space footprint geometry across camera-only frames. The view input
+/// includes the authored revision, current document, and project-opening epoch.
+#[derive(Default)]
+pub(super) struct FootprintCache {
+    source: Option<ViewInput>,
+    items: std::sync::Arc<[FootprintView<'static>]>,
+}
+
+impl std::fmt::Debug for FootprintCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FootprintCache").field("items", &self.items.len()).finish()
+    }
+}
+
+impl FootprintCache {
+    fn resolve(&mut self, project: BoardView<'_>, source: Option<ViewInput>) -> std::sync::Arc<[FootprintView<'static>]> {
+        if source.is_none() || self.source != source {
+            self.source = source;
+            self.items = project.footprints().map(FootprintView::into_owned).collect();
+        }
+        self.items.clone()
+    }
+}
+
+/// Select footprints by click or directional marquee; preview one footprint transform at a time.
+/// Empty-space primary drags and secondary drags box-select visible footprint bounds; Shift adds
+/// and Ctrl/Command toggles against the captured selection. A box clamps to the canvas and commits
+/// on release even over a floating panel; Escape, focus loss, disabled input or stale authority cancel it.
+/// Transform drags retain their grab offset; M moves the origin
+/// to the pointer. R rotates counterclockwise on screen, including in a mirrored view or a move.
+/// Only completion on the canvas emits an edit; secondary click, disabled input or stale
+/// authority discards the draft.
+/// Footprint moves retain placement clicks over edges. An existing edit or tool retains its
+/// gesture, and exposed copper takes priority over the footprint envelope on a new drag.
+/// Physical pad color/visibility follow engine-resolved copper membership; the active copper
+/// layer changes display priority for spanning lands without rebinding any geometry.
+/// Selection filters suppress picking and transform shortcuts, without hiding rendered geometry.
+/// Net highlighting shares derived connectivity keyed to the view's board/revision authority.
+/// Pad presses cannot start footprint/track drags; captured reference moves retain their
+/// ordinary source, enabled-input and focus checks while crossing pad copper.
+/// Eligible pad presses take priority over owner/track picks, and idle Shift+Space cycles
+/// through the visible selectable items at the pointer.
+/// `navigation_enabled` grants pan and zoom alone, so an unfocused pane follows the pointer.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn show(
+    ui: &mut Ui,
+    project: BoardView<'_>,
+    camera: &mut Camera,
+    state: &mut BoardState,
+    source: Option<ViewInput>,
+    highlighted: &BTreeSet<String>,
+    filters: crate::selection_filters::Filters,
+    appearance: &crate::board_appearance::Appearance,
+    owner_enabled: bool,
+    navigation_enabled: bool,
+    navigation: Navigation,
+    opacity: u8,
+    grid_style: pcbcraft_chrome::grid::Style,
+    label: &str,
+    inspection: &[pcbcraft_engine::board::correspondence::Source],
+    markers: &[(Point, bool)],
+    unit: pcbcraft_chrome::units::Unit,
+) -> Interaction {
+    if let Err(error) = project.require_linear_copper() {
+        state.tracks.take_key_requests();
+        // A Delete pressed while the ruler owns input must not act once linear copper returns.
+        state.zones.delete_requested = false;
+        state.drawing.delete_requested = false;
+        ui.label(error);
+        if project.teardrops().is_empty() {
+            ui.label("Exact arc records are preserved. Board display, picking and edits are unavailable until circular copper is supported.");
+        } else {
+            ui.label("Remove the saved teardrop intents with pcb.edit_teardrops to resume board editing.");
+        }
+        return Interaction::default();
+    }
+    let idle = !crate::board_clipboard::busy(state);
+    let rect = ui.available_rect_before_wrap();
+    let response = ui.allocate_rect(rect, Sense::CLICK | Sense::DRAG);
+    let enabled = owner_enabled && !egui::Popup::is_any_open(ui.ctx());
+    let route_menu_open = state.tracks.tool && response.context_menu_opened();
+    if secondary_pressed_here(&response) {
+        state.context_menu_allowed = idle;
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Pane, true, label));
+    camera.navigate_board(&response, rect, project, navigation_enabled && !egui::Popup::is_any_open(ui.ctx()), navigation);
+    let placement_enabled = enabled;
+    let enabled = enabled && state.placement.is_none();
+    // The view-only ruler owns its clicks, so nothing else selects or edits while it is armed.
+    let measuring = crate::board_measure::interact(ui, &response, camera, project, &mut state.measure, enabled && state.draft.is_none());
+    let enabled = enabled && !measuring;
+    let copper = project.setup().map(|setup| {
+        setup
+            .layers()
+            .iter()
+            .filter(|layer| layer.purpose == LayerPurpose::Copper && !state.hidden_layers.contains(&layer.id.to_string()))
+            .min_by_key(|layer| state.active_layer.as_ref() != Some(&layer.id.to_string()))
+    });
+    let visible = copper.is_none_or(|layer| layer.is_some());
+    let color = board::copper_color(copper.flatten().and_then(|layer| layer.side.map(|side| side == Side::Front)));
+    let footprints = state.footprints.resolve(project, source);
+    let footprints = footprints.as_ref();
+    let colors = FootprintColors::new(appearance, project, state.active_layer.as_deref(), &state.hidden_layers);
+    // Picking and painting use the same projected geometry. Only a footprint
+    // whose preview changed its pose needs to be projected again in this frame.
+    let projections: Vec<_> = footprints
+        .iter()
+        .map(|footprint| {
+            let (pads, graphics) = drawing(footprint, camera, rect, visible, &colors);
+            let bounds = visible_footprint_bounds(footprint, &pads, &graphics, camera, rect);
+            (pads, graphics, bounds)
+        })
+        .collect();
+    let hit_bounds: Vec<_> = projections.iter().map(|(_, _, bounds)| *bounds).collect();
+    let selectable = |footprint: &FootprintView<'_>| filters.footprints && filters.permits_lock(footprint.locked);
+    let hit = |pointer: egui::Pos2| {
+        footprints.iter().zip(&hit_bounds).rev().find_map(|(footprint, bounds)| {
+            (selectable(footprint) && footprint_interactive(visible, footprint) && bounds.contains(pointer)).then_some(footprint)
+        })
+    };
+    let copper_kinds = crate::board_tracks::Kinds::from(filters);
+    let lost_focus = ui.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))));
+    if !enabled || lost_focus || state.box_drag.as_ref().is_some_and(|drag| Some(drag.source) != source) {
+        state.box_drag = None;
+    }
+    state.zones.zone = true;
+    let hovered = response.hover_pos().and_then(hit);
+    let modifiers = ui.input(|i| i.modifiers);
+    let extend_selection = modifiers.shift || modifiers.ctrl || modifiers.command;
+    let pads_at = |pointer| crate::inspection_selection::pads_at(project, footprints, &hit_bounds, camera, rect, pointer, &state.hidden_layers);
+    let pad_at = |pointer| pads_at(pointer).next();
+    let copper_pick = response.clicked() || state.tracks.connected_requested || state.tracks.drag_segment_requested;
+    let over_pad = response.hover_pos().filter(|_| filters.pads || (copper_pick && hovered.is_some())).and_then(pad_at);
+    let pad_hover = over_pad.filter(|_| filters.pads);
+    // Classify the press before its first motion can leave the land and acquire owner authority.
+    let primary_drag = response.drag_started_by(PointerButton::Primary);
+    let press_on_pad =
+        primary_drag && ui.input(|i| i.pointer.press_origin()).filter(|origin| filters.pads || hit(*origin).is_some()).and_then(pad_at).is_some();
+    let pad_drag = filters.pads && press_on_pad;
+    let copper_on_press = primary_drag
+        && ui.input(|i| i.pointer.press_origin()).is_some_and(|point| {
+            crate::board_tracks::copper_at(point, camera, rect, project, &state.hidden_layers, copper_kinds, state.active_layer.as_deref()).is_some()
+        });
+    let cycle_pick = response
+        .hover_pos()
+        .filter(|_| {
+            enabled
+                && idle
+                && source.is_some()
+                && !lost_focus
+                && !ui.input(|i| i.pointer.any_down())
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Space))
+        })
+        .and_then(|pointer| {
+            cycle_selection(
+                project,
+                state,
+                camera,
+                rect,
+                pointer,
+                filters,
+                inspection,
+                footprints
+                    .iter()
+                    .zip(&hit_bounds)
+                    .rev()
+                    .filter(|(footprint, bounds)| selectable(footprint) && footprint_interactive(visible, footprint) && bounds.contains(pointer))
+                    .map(|(footprint, _)| footprint.id.clone()),
+                pads_at(pointer).filter(|_| filters.pads),
+            )
+        });
+    let enabled = enabled && cycle_pick.is_none();
+    let drag_start = !pad_drag && primary_drag && !modifiers.shift && !modifiers.ctrl && !modifiers.command;
+    let reference_press = response.contains_pointer()
+        && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+        && !modifiers.shift
+        && !modifiers.ctrl
+        && !modifiers.command;
+    let reference_enabled = (state.reference_drag.is_some() || pad_hover.is_none())
+        && enabled
+        && !lost_focus
+        && filters.footprints
+        && state.draft.is_none()
+        && state.box_drag.is_none()
+        && state.zones.tool.is_none()
+        && state.zones.source().is_none()
+        && state.drawing.tool.is_none()
+        && state.drawing.source().is_none()
+        && !state.tracks.busy();
+    let start = if reference_enabled && state.reference_drag.is_none() {
+        let pointer = if reference_press || drag_start {
+            ui.input(|i| i.pointer.press_origin())
+        } else {
+            response.hover_pos().filter(|_| state.move_requested)
+        };
+        pointer.and_then(|pointer| {
+            let hovered = footprints
+                .iter()
+                .zip(&hit_bounds)
+                .rev()
+                .find(|(footprint, bounds)| {
+                    selectable(footprint)
+                        && reference_bounds(ui.painter(), camera, rect, project, state, footprint, **bounds, appearance).contains(pointer)
+                })
+                .map(|(footprint, _)| footprint);
+            hovered
+                .or_else(|| {
+                    state
+                        .move_requested
+                        .then(|| footprints.iter().find(|footprint| state.reference.selected.as_ref() == Some(&footprint.id)))
+                        .flatten()
+                })
+                .map(|footprint| (pointer, footprint))
+        })
+    } else {
+        None
+    };
+    let reference_pick = start.map(|(_, footprint)| footprint.id.clone());
+    let reference_rotation = camera.model_rotation(state.rotate_requested);
+    let (mut reference_consumed, mut reference_edit) =
+        move_reference(&response, camera, state, source.filter(|_| reference_enabled), start, reference_press || drag_start, reference_rotation);
+    if reference_enabled
+        && !reference_consumed
+        && reference_rotation != 0
+        && let Some(footprint) = footprints.iter().find(|footprint| state.reference.selected.as_ref() == Some(&footprint.id))
+        && footprint.physical_reference
+        && let Some(source) = source
+    {
+        let mut edit = ReferenceDrag::new(source, footprint, Point { x_nm: 0, y_nm: 0 }, false);
+        edit.rotate_text(reference_rotation);
+        reference_edit = Some(edit);
+        reference_consumed = true;
+    }
+    if reference_consumed || state.reference.selected.is_some() {
+        state.flip_requested = false;
+        state.rotate_requested = 0;
+    }
+    let enabled = enabled && !reference_consumed;
+    // A footprint gesture owns its completion and overlapping drag origin. Explicit drawing
+    // tools and existing drawing edits keep their own input even when crossing a footprint.
+    let footprint_drag = drag_start
+        && state.zones.tool.is_none()
+        && state.zones.source().is_none()
+        && state.drawing.tool.is_none()
+        && state.drawing.source().is_none()
+        && !state.tracks.busy()
+        && ui.input(|i| i.pointer.press_origin()).is_some_and(|origin| hit(origin).is_some() && (press_on_pad || !copper_on_press));
+    // M moves selected copper when no footprint is selected; otherwise it stays a footprint move.
+    if state.move_requested && state.selection.is_empty() && !state.tracks.selected.is_empty() {
+        state.move_requested = false;
+        state.tracks.move_requested = true;
+    }
+    // An actual pad can claim its click. The footprint envelope never masks exposed copper.
+    let route = crate::board_tracks::interact(
+        ui,
+        &response,
+        camera,
+        project,
+        &mut state.tracks,
+        state.active_layer.as_deref(),
+        &state.hidden_layers,
+        source,
+        (enabled || owner_enabled && route_menu_open)
+            && state.draft.is_none()
+            && state.box_drag.is_none()
+            && !footprint_drag
+            && state.zones.tool.is_none()
+            && state.zones.source().is_none()
+            && state.drawing.tool.is_none()
+            && state.drawing.source().is_none(),
+        if primary_drag { press_on_pad } else { over_pad.is_some() },
+        copper_kinds,
+    );
+    let zone = crate::board_drawing::interact(
+        ui,
+        &response,
+        camera,
+        project,
+        &mut state.zones,
+        state.tracks.width_nm,
+        state.active_layer.as_deref(),
+        &state.hidden_layers,
+        source,
+        enabled
+            && state.draft.is_none()
+            && state.box_drag.is_none()
+            && !footprint_drag
+            && !route.consumed
+            && !state.tracks.busy()
+            && state.drawing.tool.is_none()
+            && state.drawing.source().is_none(),
+        state.move_requested,
+        filters.zones,
+    );
+    let edge = crate::board_drawing::interact(
+        ui,
+        &response,
+        camera,
+        project,
+        &mut state.drawing,
+        state.tracks.width_nm,
+        state.active_layer.as_deref(),
+        &state.hidden_layers,
+        source,
+        enabled && state.draft.is_none() && state.box_drag.is_none() && !footprint_drag && !route.consumed && !zone.consumed && !state.tracks.busy(),
+        state.move_requested,
+        filters.graphics,
+    );
+    let enabled = enabled && !edge.consumed && !route.consumed && !zone.consumed;
+    let inspection_pick = (enabled && idle && response.clicked_by(PointerButton::Primary)).then_some(pad_hover).flatten();
+    let enabled = enabled && inspection_pick.is_none();
+    let mut out = Interaction {
+        inspection: inspection_pick.map(|pad| (pad, modifiers)),
+        extend_inspection: extend_selection,
+        error: source.zip(route.error),
+        drawing_edit: edge.command,
+        zone_edit: zone.command,
+        track_edit: route.command,
+        reference_edit,
+        reference_pick,
+        ..Interaction::default()
+    };
+    if !extend_selection && (edge.consumed || route.consumed || zone.consumed) && (!state.selection.is_empty() || state.reference.selected.is_some())
+    {
+        out.selection = Some(BTreeSet::new());
+    }
+    if zone.consumed && !extend_selection {
+        state.drawing.select(None);
+        state.tracks.selected.clear();
+    }
+    if !extend_selection && (route.consumed || edge.consumed) {
+        state.zones.select(None);
+    }
+    if route.consumed && !extend_selection {
+        state.drawing.select(None);
+    }
+    // A via moved the route to another copper layer; follow it without cancelling the route.
+    if let Some(layer) = route.switch_layer {
+        state.active_layer = Some(layer);
+    }
+    if edge.consumed && !extend_selection {
+        state.tracks.selected.clear();
+    }
+    if !enabled || state.draft.as_ref().is_some_and(|draft| Some(draft.source) != source) {
+        state.draft = None;
+    }
+    let moving = std::mem::take(&mut state.move_requested);
+    let rotation = camera.model_rotation(std::mem::take(&mut state.rotate_requested));
+    let rotating = rotation != 0;
+    let flipping = std::mem::take(&mut state.flip_requested);
+    let cancelled = enabled && secondary_pressed_here(&response);
+    if cancelled {
+        state.draft = None;
+    }
+    let box_with_secondary = !navigation.right_drag_pan && response.drag_started_by(PointerButton::Secondary);
+    if enabled
+        && !lost_focus
+        && state.box_drag.is_none()
+        && state.draft.is_none()
+        && state.zones.tool.is_none()
+        && state.zones.source().is_none()
+        && state.drawing.tool.is_none()
+        && state.drawing.source().is_none()
+        && !state.tracks.busy()
+        && let Some(source) = source
+        && let Some(start) = ui.input(|i| i.pointer.press_origin())
+        && (box_with_secondary || (response.drag_started_by(PointerButton::Primary) && hit(start).is_none() && !copper_on_press))
+    {
+        state.box_drag = Some(BoxDrag {
+            source,
+            start,
+            base: crate::board_clipboard::selection_with_vias(state, project.vias().iter().map(|v| v.id)),
+            add: modifiers.shift,
+            toggle: modifiers.ctrl || modifiers.command,
+            button: if box_with_secondary { PointerButton::Secondary } else { PointerButton::Primary },
+        });
+    }
+    if enabled && !cancelled && !lost_focus && state.box_drag.is_none() {
+        if state.draft.is_none()
+            && filters.footprints
+            && let Some(source) = source
+        {
+            let drag_origin = footprint_drag.then(|| ui.input(|i| i.pointer.press_origin())).flatten();
+            let picked = if footprint_drag {
+                drag_origin.and_then(hit)
+            } else if moving || rotating || flipping {
+                hovered.or_else(|| {
+                    (state.selection.len() == 1)
+                        .then(|| footprints.iter().find(|f| state.selection.contains(&f.id) && footprint_interactive(visible, f)))
+                        .flatten()
+                })
+            } else {
+                None
+            };
+            // Dragging a member of a larger selection keeps it and moves the whole group, as Move does.
+            let group = if let Some(press) = drag_origin
+                && picked.is_some_and(|footprint| state.selection.contains(&footprint.id))
+            {
+                let items = crate::board_clipboard::selection_with_vias(state, project.vias().iter().map(|v| v.id));
+                (items.len() > 1).then_some((press, items))
+            } else {
+                None
+            };
+            if let Some((press, items)) = group {
+                state.movement.request_drag(source, camera.snap(press, rect), items);
+                ui.ctx().request_repaint();
+            } else if let Some(footprint) = picked {
+                state.drawing.select(None);
+                out.selection = Some(BTreeSet::from([footprint.id.clone()]));
+                let anchor = drag_origin.map_or(footprint.position, |p| camera.unsnapped(p, rect));
+                let draft = Draft {
+                    source,
+                    footprint: footprint.id.clone(),
+                    position: footprint.position,
+                    origin: footprint.position,
+                    anchor,
+                    rotation: footprint.rotation,
+                    bottom: footprint.bottom,
+                    drag: footprint_drag,
+                };
+                if moving || footprint_drag {
+                    state.draft = Some(draft);
+                } else if rotating {
+                    out.edit = Some(Draft { rotation: (draft.rotation + rotation) % 360, ..draft });
+                } else if flipping {
+                    out.edit = Some(Draft { bottom: !draft.bottom, ..draft });
+                }
+            }
+        }
+        if let Some(draft) = &mut state.draft {
+            if rotating {
+                draft.rotation = (draft.rotation + rotation) % 360;
+            }
+            if flipping {
+                draft.bottom = !draft.bottom;
+            }
+            if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) {
+                let pointer = camera.unsnapped(pointer, rect);
+                let candidate = Point {
+                    x_nm: draft.origin.x_nm.saturating_add(pointer.x_nm.saturating_sub(draft.anchor.x_nm)),
+                    y_nm: draft.origin.y_nm.saturating_add(pointer.y_nm.saturating_sub(draft.anchor.y_nm)),
+                };
+                draft.position = camera.snap(camera.screen(candidate, rect), rect);
+            }
+            let completed = if draft.drag { response.drag_stopped_by(PointerButton::Primary) } else { response.clicked() && !moving };
+            if completed {
+                if response.contains_pointer() {
+                    out.edit = state.draft.take();
+                } else {
+                    state.draft = None;
+                }
+            } else if draft.drag && !ui.input(|i| i.pointer.primary_down()) {
+                state.draft = None;
+            }
+        } else if !moving && !rotating && !flipping && response.clicked() {
+            let mut selection = if modifiers.shift || modifiers.ctrl || modifiers.command { state.selection.clone() } else { BTreeSet::new() };
+            if let Some(footprint) = hovered {
+                if (modifiers.ctrl || modifiers.command) && selection.contains(&footprint.id) {
+                    selection.remove(&footprint.id);
+                } else {
+                    selection.insert(footprint.id.clone());
+                }
+            }
+            if extend_selection {
+                let mut items = crate::board_clipboard::selection_with_vias(state, project.vias().iter().map(|v| v.id));
+                items.footprints = selection;
+                out.items = Some(items);
+            } else {
+                out.selection = Some(selection);
+            }
+        }
+    }
+    if let Some(pick) = cycle_pick {
+        out.extend_inspection = false;
+        match pick {
+            Pick::Pad(pad) => out.inspection = Some((pad, egui::Modifiers::NONE)),
+            Pick::Item(items) => out.items = Some(items),
+        }
+    }
+    let p = ui.painter().with_clip_rect(rect);
+    board::canvas(&p, rect, camera.screen(Point { x_nm: 0, y_nm: 0 }, rect), camera.snap_step(), opacity, grid_style);
+    let ratsnest = state.ratsnest(project, source);
+    let requested = std::mem::take(&mut state.net_highlight_requested);
+    let palette = appearance.net_palette(project.target, state.net_colors_visible());
+    let connectivity = (!state.hidden_layers.contains(crate::editor_view::NET_NAMES_KEY)
+        || requested
+        || palette.is_some()
+        || state.highlight_net.is_some()
+        || state.tracks.route_contact().is_some())
+    .then(|| state.copper_connectivity(project, source, palette.is_some()))
+    .transpose();
+    let connectivity = match connectivity {
+        Ok(value) => value,
+        Err(error) => {
+            out.error = source.map(|source| (source, error));
+            return out;
+        }
+    };
+    if requested && let Some(connectivity) = &connectivity {
+        state.highlight_net = response
+            .hover_pos()
+            .and_then(|pointer| net_under(pointer, camera, rect, project, &state.hidden_layers, state.active_layer.as_deref(), &connectivity.nets));
+    }
+    if route.consumed {
+        crate::board_tracks::prepare_preview(&response, camera, project, &mut state.tracks, state.active_layer.as_deref());
+    }
+    let net_colors = palette.zip(connectivity.as_deref()).map(|(palette, connectivity)| crate::board_appearance::NetColors { palette, connectivity });
+    let focus = connectivity.as_deref().and_then(|data| CopperFocus::new(data, state.tracks.route_contact(), state.highlight_net.as_deref()));
+    let context = board::context_painter(&p, focus.is_some());
+    crate::board_fills::paint(&context, rect, camera, project, &state.hidden_layers, appearance, palette);
+    crate::board_drawing::paint(&context, rect, camera, project, &state.zones, state.tracks.width_nm, &state.hidden_layers, appearance, palette);
+    crate::board_drawing::paint(&context, rect, camera, project, &state.drawing, state.tracks.width_nm, &state.hidden_layers, appearance, None);
+    // A transform committed in this frame is painted at its new pose. The engine applies it after
+    // this pass, so painting the stored pose here would make the footprint spring back for a frame.
+    // Tracks on its pads are painted where the move carries them.
+    let shown = state.draft.clone().or_else(|| out.edit.clone());
+    let shown = shown.as_ref();
+    let carried = match shown.map(|draft| project.carried_tracks(&draft.footprint, draft.position, draft.rotation, draft.bottom)).transpose() {
+        Ok(value) => value.unwrap_or_default(),
+        Err(error) => {
+            out.error = source.map(|source| (source, error));
+            return out;
+        }
+    };
+    let mut track_labels = crate::board_tracks::paint(
+        ui,
+        rect,
+        camera,
+        project,
+        &state.tracks,
+        state.active_layer.as_deref(),
+        &state.hidden_layers,
+        appearance,
+        focus,
+        &carried,
+        connectivity.as_ref().filter(|_| !state.hidden_layers.contains(crate::editor_view::NET_NAMES_KEY)).map(|data| &data.nets),
+        net_colors,
+    );
+    let selected_reference = out.reference_pick.clone().or_else(|| out.selection.is_none().then(|| state.reference.selected.clone()).flatten());
+    if (!state.hidden_layers.contains(crate::editor_view::RATSNEST_KEY) || selected_reference.is_some())
+        && let Some(ratsnest) = ratsnest
+    {
+        let draft = shown.and_then(|draft| footprints.iter().find(|footprint| footprint.id == draft.footprint).map(|footprint| (draft, footprint)));
+        for line in &ratsnest.lines {
+            let selected = selected_reference.as_ref().is_some_and(|id| line.from.footprint == *id || line.to.footprint == *id);
+            if state.hidden_layers.contains(crate::editor_view::RATSNEST_KEY) && !selected {
+                continue;
+            }
+            let at = |endpoint: &pcbcraft_engine::board::ratsnest::Endpoint| {
+                let point = match draft {
+                    Some((draft, footprint)) if endpoint.footprint == footprint.id => {
+                        preview_point(endpoint.position, footprint.position, footprint.rotation, footprint.bottom, draft)
+                    }
+                    _ => endpoint.position,
+                };
+                camera.screen(point, rect)
+            };
+            if selected {
+                board::selected_airwire(&p, at(&line.from), at(&line.to));
+            } else {
+                board::airwire(&context, at(&line.from), at(&line.to));
+            }
+        }
+    }
+    let inspected_pads = crate::inspection_selection::pad_numbers(project.target, inspection);
+    let (mut openings, mut slots, mut collision_pads) = (Vec::new(), Vec::new(), Vec::new());
+    let marquee = state.box_drag.as_ref().and_then(|drag| {
+        let release = pointer_release(&response, drag.button);
+        let pointer = rect.clamp(release.or_else(|| ui.input(|i| i.pointer.interact_pos()))?);
+        let window = egui::Rect::from_two_pos(drag.start, pointer);
+        let crossing = pointer.x < drag.start.x;
+        let mut hits = geometry_for_box(project, camera, rect, state, filters, window, crossing);
+        hits.footprints = footprints_for_box(footprints, &hit_bounds, window, crossing, filters);
+        Some((window, crossing, hits, release.is_some()))
+    });
+    for (footprint, projection) in footprints.iter().zip(projections) {
+        let pose = shown.filter(|d| d.footprint == footprint.id);
+        let reference = state.reference_drag.as_ref().or(out.reference_edit.as_ref()).filter(|draft| draft.footprint == footprint.id);
+        let mut footprint = std::borrow::Cow::Borrowed(footprint);
+        if let Some(draft) = pose {
+            preview(footprint.to_mut(), draft);
+        }
+        if let Some(draft) = reference {
+            let footprint = footprint.to_mut();
+            footprint.reference_offset = draft.offset;
+            footprint.reference_text = draft.appearance.clone();
+            if footprint.physical_reference {
+                let reference = project.reference_preview(footprint, draft.offset);
+                footprint.graphics.retain(|graphic| !graphic.reference);
+                footprint.graphics.extend(reference);
+            }
+        }
+        let center = camera.screen(footprint.position, rect);
+        let (mut pads, graphics, bounds) = if pose.is_some() || reference.is_some() {
+            let (pads, graphics) = drawing(&footprint, camera, rect, visible, &colors);
+            let bounds = visible_footprint_bounds(&footprint, &pads, &graphics, camera, rect);
+            (pads, graphics, bounds)
+        } else {
+            projection
+        };
+        let shift = reference_shift(&footprint, camera, rect);
+        let label_visible = rect.intersects(bounds)
+            || if footprint.physical_reference {
+                graphics.iter().any(|graphic| graphic.reference && rect.intersects(graphic.bounds()))
+            } else {
+                rect.intersects(board::footprint_reference_bounds(&p, bounds, &footprint.reference, shift))
+            };
+        if (pads.is_empty() && graphics.is_empty() && footprint.non_plated_holes.is_empty()) || !label_visible {
+            continue;
+        }
+        if let Some(net_colors) = net_colors {
+            for pad in &mut pads {
+                if pad.copper.is_some()
+                    && !pad.through_hole
+                    && let Some(ink) = net_colors.pad(&footprint.id, &pad.number)
+                {
+                    pad.color = Some(ink);
+                }
+            }
+        }
+        let inspected = inspected_pads.get(&footprint.id);
+        if inspected.is_some() || focus.is_some() {
+            for pad in &mut pads {
+                if inspected.is_some_and(|numbers| numbers.contains(&pad.number)) {
+                    pad.color = Some(board::copper_emphasis(pad.color.unwrap_or(color), Some(true)));
+                } else if let Some(focus) = focus {
+                    let emphasized = focus.contains_pad(&footprint.id, &pad.number, pad.net.as_deref());
+                    pad.color = Some(board::copper_emphasis(pad.color.unwrap_or(color), Some(emphasized)));
+                }
+            }
+        }
+        if let Some(collisions) = state.tracks.routing_collisions() {
+            for pad in &mut pads {
+                if pad.copper.is_some() && collisions.contains(&format!("{}:{}", footprint.id, pad.number)) {
+                    let color = pcbcraft_chrome::Tokens::get().route_collision;
+                    pad.color = Some(color);
+                    collision_pads.push(egui::Shape::closed_line(board::pad_contour(pad), egui::Stroke::new(1.5, color)));
+                }
+            }
+        }
+        if state.hidden_layers.contains(crate::editor_view::NET_NAMES_KEY) {
+            for pad in &mut pads {
+                pad.net = None;
+            }
+        }
+        let reference_bounds = reference_bounds(&p, camera, rect, project, state, &footprint, bounds, appearance);
+        let selected = selected_reference.as_ref() == Some(&footprint.id);
+        let selected_footprint = state.selection.contains(&footprint.id) || pose.is_some() || selected;
+        let emphasized = highlighted.contains(&footprint.id);
+        let reference_color = graphics
+            .iter()
+            .find(|graphic| graphic.reference)
+            .map_or_else(|| pcbcraft_chrome::Tokens::get().board_ink, |graphic| graphic.color.unwrap_or_else(|| board::graphic_color(graphic.style)));
+        if selected {
+            board::reference_owner_link(&p, reference_bounds, center, reference_color);
+        }
+        for pad in &pads {
+            if let Some(corners) = pad.copper {
+                track_labels.cover_rect(Rect::from_points(&corners));
+            }
+        }
+        let reference_overview = if pose.is_none() && reference.is_none() {
+            overview_reference(&p, &footprint, &graphics, camera, selected_footprint || emphasized)
+        } else {
+            None
+        };
+        board::footprint_in_bounds(
+            &p,
+            &pads,
+            &graphics,
+            if footprint.physical_reference { "" } else { &footprint.reference },
+            center,
+            color,
+            selected_footprint,
+            emphasized,
+            focus.is_some(),
+            shift,
+            bounds,
+            reference_overview,
+            Some(&mut slots),
+        );
+        collect_openings(&mut openings, &mut slots, &footprint, camera, rect, state.selection.contains(&footprint.id));
+        if selected || reference_enabled && selectable(&footprint) && response.hover_pos().is_some_and(|pointer| reference_bounds.contains(pointer)) {
+            board::reference_outline(&p, reference_bounds, selected, reference_color);
+        }
+    }
+    paint_openings(&p, openings);
+    for (at, focused) in markers {
+        let at = camera.screen(*at, rect);
+        if rect.contains(at) {
+            board::drc_marker(&p, at, *focused);
+        }
+    }
+    if let Some((window, crossing, hits, released)) = marquee
+        && let Some(drag) = &state.box_drag
+    {
+        pcbcraft_chrome::selection::board_marquee(&p, window, crossing, hits.len());
+        if released {
+            if enabled {
+                out.items = Some(combine_box(&drag.base, hits, drag.add, drag.toggle));
+            }
+            state.box_drag = None;
+        } else if !ui.input(|i| i.pointer.button_down(drag.button)) {
+            state.box_drag = None;
+        }
+    }
+    if route.consumed {
+        crate::board_tracks::paint_draft(&p, &response, camera, project, &mut state.tracks, state.active_layer.as_deref(), appearance);
+    }
+    crate::board_tracks::paint_collisions(&p, rect, camera, project, &state.tracks, &state.hidden_layers);
+    if !collision_pads.is_empty() {
+        p.extend(collision_pads);
+    }
+    crate::board_measure::paint(ui, rect, camera, project, &state.measure, unit);
+    if footprints.is_empty()
+        && project.zones().is_empty()
+        && project.drawings().is_empty()
+        && project.tracks().is_empty()
+        && project.vias().is_empty()
+        && state.zones.tool.is_none()
+        && state.zones.source().is_none()
+        && state.drawing.tool.is_none()
+        && !state.tracks.busy()
+        && state.placement.is_none()
+    {
+        board::empty(&p, rect);
+    }
+    out.placement = place_group(ui, &response, project, camera, state, source, appearance, placement_enabled, visible, color, rotation);
+    if let Some(source) = source.filter(|_| idle && state.context_menu_allowed && !crate::board_clipboard::busy(state)) {
+        if response.secondary_clicked() {
+            state.vertex_menu = response.interact_pointer_pos().and_then(|pointer| {
+                [(&state.zones, filters.zones), (&state.drawing, filters.graphics)]
+                    .into_iter()
+                    .filter(|(_, selectable)| *selectable)
+                    .find_map(|(outline, _)| crate::board_drawing::vertex_menu(outline, project, &state.hidden_layers, pointer, camera, rect, source))
+            });
+        }
+        pcbcraft_chrome::menu::context(&response, |ui| {
+            use crate::board_clipboard::Action;
+            use pcbcraft_chrome::menu::MenuItem;
+            if let Some(menu) = &state.vertex_menu {
+                let (outline, selectable, edit) = if menu.zone() {
+                    (&state.zones, filters.zones, &mut out.zone_edit)
+                } else {
+                    (&state.drawing, filters.graphics, &mut out.drawing_edit)
+                };
+                if let Some(command) = menu.show(ui, source, outline, &state.hidden_layers, selectable) {
+                    *edit = Some(command);
+                    out.vertex_menu_edit = true;
+                    return;
+                }
+            }
+            let zones = !state.zones.selection().is_empty();
+            let portable = !zones && (!state.selection.is_empty() || !state.tracks.selected.is_empty() || !state.drawing.selection().is_empty());
+            out.clipboard = [
+                ("Copy", "Ctrl+C", Action::Copy, portable),
+                ("Cut", "Ctrl+X", Action::Cut, portable),
+                ("Paste", "Ctrl+V", Action::Paste, true),
+                ("Paste Options…", "Ctrl+Shift+V", Action::Options, true),
+                ("Duplicate", "Ctrl+D", Action::Duplicate, portable),
+                ("Delete", "Del", Action::Delete, portable || zones),
+                ("Select all", "Ctrl+A", Action::SelectAll, true),
+            ]
+            .into_iter()
+            .find_map(|(label, key, action, available)| MenuItem::new(label).shortcut(key).enabled(available).show(ui).then_some(action));
+        });
+    }
+    if state.draft.is_some() || state.placement.is_some() || state.reference_drag.is_some() {
+        response.on_hover_cursor(egui::CursorIcon::Grabbing);
+    }
+    out
+}
+
+/// At overview scales, draw ordinary references as atlas text at their ink's
+/// center. Detailed, edited and mirrored lettering keeps its physical strokes.
+fn overview_reference(
+    painter: &egui::Painter,
+    footprint: &FootprintView<'_>,
+    graphics: &[board::GraphicDrawing],
+    camera: &Camera,
+    emphasized: bool,
+) -> Option<egui::Shape> {
+    let appearance = &footprint.reference_appearance;
+    let height = camera.unit_step() * appearance.size.height_nm as f32 / pcbcraft_engine::schematic::GRID_NM as f32;
+    if height >= 48.
+        || emphasized
+        || footprint.reference_text.is_some()
+        || footprint.reference_offset != pcbcraft_engine::board::DEFAULT_REFERENCE_OFFSET
+        || footprint.bottom != camera.mirrored()
+    {
+        return None;
+    }
+    let mut lettering = graphics.iter().filter(|graphic| graphic.reference);
+    let first = lettering.next()?;
+    if height < 4. {
+        return Some(egui::Shape::Noop);
+    }
+    let bounds = lettering.fold(first.bounds(), |bounds, graphic| bounds.union(graphic.bounds()));
+    let base = first.color.unwrap_or_else(|| board::graphic_color(first.style));
+    let color = base;
+    let view_rotation = f32::from(footprint.rotation) * if camera.mirrored() { 1. } else { -1. };
+    let angle = (view_rotation - f32::from(appearance.rotation)).to_radians();
+    let font = egui::FontId::monospace(height.round().max(5.));
+    let galley = pcbcraft_chrome::canvas_text::layout_no_wrap(painter, appearance.text.clone(), font, color);
+    let at = bounds.center() - galley.rect.center().to_vec2();
+    Some(egui::epaint::TextShape::new(at, galley, color).with_angle_and_anchor(angle, egui::Align2::CENTER_CENTER).into())
+}
+
+/// Preview a new group using engine-resolved geometry. Until a click commits, cancellation,
+/// focus loss or stale input discards only presentation state, retaining assignments. Inert render
+/// passes retain the handoff but cannot commit it; opening a modal cancels gestures at the host.
+#[allow(clippy::too_many_arguments)]
+fn place_group(
+    ui: &mut Ui,
+    response: &egui::Response,
+    project: BoardView<'_>,
+    camera: &Camera,
+    state: &mut BoardState,
+    source: Option<ViewInput>,
+    appearance: &crate::board_appearance::Appearance,
+    enabled: bool,
+    visible: bool,
+    color: egui::Color32,
+    rotation: u16,
+) -> Option<Placement> {
+    let mut placement = state.placement.take()?;
+    if Some(placement.source) != source {
+        return None;
+    }
+    if placement.handoff && !ui.input(|input| input.focused) {
+        state.placement = Some(placement);
+        return None;
+    }
+    if secondary_pressed_here(response) || ui.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false)))) {
+        return None;
+    }
+    if !enabled {
+        state.placement = Some(placement);
+        return None;
+    }
+    placement.handoff = false;
+    placement.rotation = (placement.rotation + rotation) % 360;
+    if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()).filter(|p| response.rect.contains(*p)) {
+        placement.position = camera.snap(pointer, response.rect);
+    }
+    let transform = |point: Point| {
+        let (x, y) = rotate(point.x_nm, point.y_nm, (placement.rotation / 90) as u8);
+        Point { x_nm: placement.position.x_nm + x, y_nm: placement.position.y_nm + y }
+    };
+    if let Some(board) = placement.candidate.board_view(project.target) {
+        let components: BTreeSet<_> = placement.components.iter().map(String::as_str).collect();
+        let ids: BTreeSet<_> = board.footprints().filter(|f| components.contains(f.component.as_str())).map(|f| f.id).collect();
+        if !state.hidden_layers.contains(crate::editor_view::RATSNEST_KEY)
+            && let Ok(ratsnest) = board.ratsnest()
+        {
+            for line in ratsnest.lines.iter().filter(|line| ids.contains(&line.from.footprint) || ids.contains(&line.to.footprint)) {
+                let point = |endpoint: &pcbcraft_engine::board::ratsnest::Endpoint| {
+                    if ids.contains(&endpoint.footprint) { transform(endpoint.position) } else { endpoint.position }
+                };
+                pcbcraft_chrome::board::airwire(
+                    ui.painter(),
+                    camera.screen(point(&line.from), response.rect),
+                    camera.screen(point(&line.to), response.rect),
+                );
+            }
+        }
+        let colors = FootprintColors::new(appearance, board, state.active_layer.as_deref(), &state.hidden_layers);
+        let (mut openings, mut slots) = (Vec::new(), Vec::new());
+        for mut footprint in board.footprints().filter(|f| ids.contains(&f.id)) {
+            for pad in &mut footprint.pads {
+                pad.center = transform(pad.center);
+                pad.copper = pad.copper.map(|p| p.map(transform));
+                pad.plated_slot = pad.plated_slot.map(|slot| slot.map_cap_centres(transform));
+            }
+            for graphic in &mut footprint.graphics {
+                graphic.points = graphic.points.iter().copied().map(transform).collect();
+            }
+            for hole in &mut footprint.non_plated_holes {
+                hole.center = transform(hole.center);
+            }
+            footprint.position = transform(footprint.position);
+            footprint.rotation = placement.rotation;
+            let (mut pads, graphics) = drawing(&footprint, camera, response.rect, visible, &colors);
+            if state.hidden_layers.contains(crate::editor_view::NET_NAMES_KEY) {
+                for pad in &mut pads {
+                    pad.net = None;
+                }
+            }
+            let bounds = visible_footprint_bounds(&footprint, &pads, &graphics, camera, response.rect);
+            if !bounds.is_positive() {
+                continue;
+            }
+            pcbcraft_chrome::board::footprint_in_bounds(
+                ui.painter(),
+                &pads,
+                &graphics,
+                if footprint.physical_reference { "" } else { &footprint.reference },
+                camera.screen(footprint.position, response.rect),
+                color,
+                true,
+                false,
+                false,
+                reference_shift(&footprint, camera, response.rect),
+                bounds,
+                None,
+                Some(&mut slots),
+            );
+            collect_openings(&mut openings, &mut slots, &footprint, camera, response.rect, true);
+        }
+        paint_openings(ui.painter(), openings);
+    }
+    if response.clicked() && response.contains_pointer() {
+        return Some(placement);
+    }
+    state.placement = Some(placement);
+    None
+}
+
+/// Select only visible footprint bounds, sharing the exact geometry used for click picking.
+/// A window requires full containment; crossing requires overlap. Empty hidden bounds never hit.
+/// `bounds` must contain one entry per footprint in the same order.
+fn footprints_for_box(
+    footprints: &[FootprintView<'_>],
+    bounds: &[egui::Rect],
+    window: egui::Rect,
+    crossing: bool,
+    filters: crate::selection_filters::Filters,
+) -> BTreeSet<String> {
+    footprints
+        .iter()
+        .zip(bounds)
+        .filter(|(footprint, bounds)| {
+            filters.footprints
+                && filters.permits_lock(footprint.locked)
+                && bounds.is_positive()
+                && if crossing { window.intersects(**bounds) } else { window.contains_rect(**bounds) }
+        })
+        .map(|(footprint, _)| footprint.id.clone())
+        .collect()
+}
+
+/// Whether a pad has visible copper; unconfigured bindings remain visible, while legacy markers
+/// follow the board's overall copper visibility just as they do in normal footprint rendering.
+pub(super) fn pad_visible(pad: &PadView, view: BoardView<'_>, hidden: &BTreeSet<String>) -> bool {
+    match &pad.copper_layers {
+        Some(CopperLayers::Resolved { layers, .. }) => layers.iter().any(|layer| !hidden.contains(&layer.to_string())),
+        Some(CopperLayers::Unconfigured { .. }) => true,
+        None => view
+            .setup()
+            .is_none_or(|setup| setup.layers().iter().any(|layer| layer.purpose == LayerPurpose::Copper && !hidden.contains(&layer.id.to_string()))),
+    }
+}
+
+/// The net under a screen point: a visible pad's net, else the cached net of a track or via there.
+fn net_under(
+    pointer: egui::Pos2,
+    camera: &Camera,
+    rect: egui::Rect,
+    view: BoardView<'_>,
+    hidden: &BTreeSet<String>,
+    active: Option<&str>,
+    nets: &BTreeMap<uuid::Uuid, String>,
+) -> Option<String> {
+    let at = camera.unsnapped(pointer, rect);
+    view.footprints()
+        .flat_map(|footprint| footprint.pads)
+        .filter(|pad| pad_visible(pad, view, hidden))
+        .find(|pad| pad.net.is_some() && pad.contains_point(at))
+        .and_then(|pad| pad.net)
+        .or_else(|| {
+            crate::board_tracks::copper_choices(pointer, camera, rect, view, hidden, crate::board_tracks::Kinds::ALL, active)
+                .find_map(|id| nets.get(&id).cloned())
+        })
+}
+
+enum Pick {
+    Pad(pcbcraft_engine::board::Pad),
+    Item(pcbcraft_engine::board::clipboard::BoardSelection),
+}
+
+/// Select the next visible object under the mouse, with a stable order for coincident hits.
+/// The result goes through the ordinary board or pad selection handler after paint.
+#[allow(clippy::too_many_arguments)]
+fn cycle_selection(
+    project: BoardView<'_>,
+    state: &BoardState,
+    camera: &Camera,
+    rect: Rect,
+    pointer: Pos2,
+    filters: crate::selection_filters::Filters,
+    inspection: &[pcbcraft_engine::board::correspondence::Source],
+    footprints: impl Iterator<Item = String>,
+    pads: impl Iterator<Item = pcbcraft_engine::board::Pad>,
+) -> Option<Pick> {
+    use pcbcraft_engine::board::{clipboard::BoardSelection, correspondence::Source};
+    let hidden = &state.hidden_layers;
+    let mut choices: Vec<_> = pads.map(Pick::Pad).collect();
+    for id in crate::board_tracks::copper_choices(
+        pointer,
+        camera,
+        rect,
+        project,
+        hidden,
+        crate::board_tracks::Kinds::from(filters),
+        state.active_layer.as_deref(),
+    ) {
+        let mut items = BoardSelection::default();
+        if project.vias().binary_search_by_key(&id, |via| via.id).is_ok() {
+            items.vias.insert(id);
+        } else {
+            items.tracks.insert(id);
+        }
+        choices.push(Pick::Item(items));
+    }
+    for (drawing, zones, allowed) in [(&state.zones, true, filters.zones), (&state.drawing, false, filters.graphics)] {
+        if allowed {
+            for id in crate::board_drawing::edge_choices(drawing, project, hidden, pointer, camera, rect) {
+                let mut items = BoardSelection::default();
+                if zones {
+                    items.zones.insert(id);
+                } else {
+                    items.drawings.insert(id);
+                }
+                choices.push(Pick::Item(items));
+            }
+        }
+    }
+    for id in footprints {
+        choices.push(Pick::Item(BoardSelection { footprints: BTreeSet::from([id]), ..Default::default() }));
+    }
+    if choices.len() < 2 {
+        return None;
+    }
+    let current = crate::board_clipboard::selection_with_vias(state, project.vias().iter().map(|via| via.id));
+    let selected = choices.iter().position(|choice| match choice {
+        Pick::Pad(pad) => matches!(inspection, [Source::Pad(target)] if target.board==project.target && target.pad==*pad),
+        Pick::Item(items) => *items == current,
+    });
+    let next = selected.map_or(0, |i| (i + 1) % choices.len());
+    Some(choices.swap_remove(next))
+}
+
+/// Resolve the visible reference hit area, excluding pad, body and fixed silkscreen geometry.
+#[allow(clippy::too_many_arguments)]
+fn reference_bounds(
+    painter: &egui::Painter,
+    camera: &Camera,
+    rect: Rect,
+    project: BoardView<'_>,
+    state: &BoardState,
+    footprint: &FootprintView<'_>,
+    bounds: Rect,
+    appearance: &crate::board_appearance::Appearance,
+) -> Rect {
+    if !footprint.physical_reference {
+        return if bounds.is_finite() {
+            board::footprint_reference_bounds(painter, bounds, &footprint.reference, reference_shift(footprint, camera, rect))
+        } else {
+            Rect::NOTHING
+        };
+    }
+    let side = if footprint.bottom { Side::Back } else { Side::Front };
+    if appearance.technical(project, LayerPurpose::Silkscreen, side, state.active_layer.as_deref(), &state.hidden_layers).is_none() {
+        return Rect::NOTHING;
+    }
+    footprint.graphics.iter().filter(|graphic| graphic.reference).fold(Rect::NOTHING, |bounds, graphic| {
+        let extent = graphic.points.iter().fold(Rect::NOTHING, |extent, point| extent.union(Rect::from_pos(camera.screen(*point, rect))));
+        let half_stroke = graphic.stroke_nm.unwrap_or_default() as f32 / pcbcraft_engine::schematic::GRID_NM as f32 * camera.unit_step() / 2.0;
+        bounds.union(extent.expand(half_stroke + 2.0))
+    })
+}
+
+/// A secondary press on this canvas cancels its gesture. A press over another pane, such as a
+/// right-drag pan there, or on a floating card or window above the canvas leaves this canvas's
+/// tools and gestures running. Each press is judged where it happened, not where the pointer
+/// moved to later in the same frame.
+pub(super) fn secondary_pressed_here(response: &Response) -> bool {
+    let presses: Vec<Pos2> = response.ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::PointerButton { pos, button: PointerButton::Secondary, pressed: true, .. } => Some(*pos),
+                _ => None,
+            })
+            .collect()
+    });
+    presses.into_iter().any(|pos| {
+        response.rect.contains(pos)
+            && response.ctx.layer_id_at(pos).is_none_or(|layer| layer == response.layer_id || layer.order == egui::Order::Background)
+    })
+}
+
+/// Project a local reference displacement into the editor-only label's screen coordinates.
+fn reference_shift(footprint: &FootprintView<'_>, camera: &Camera, rect: Rect) -> Vec2 {
+    let local = footprint.reference_offset;
+    let (x_nm, y_nm) = repose(local.x_nm, local.y_nm, (0, false), (footprint.rotation, footprint.bottom));
+    let origin = pcbcraft_engine::board::DEFAULT_REFERENCE_OFFSET;
+    camera.screen(Point { x_nm, y_nm }, rect) - camera.screen(origin, rect)
+}
+
+/// Capture a visible reference on mouse-down or M, keeping the grab point stable under mirroring
+/// and rotation. A mouse move commits only after a real drag; plain clicks discard the draft.
+/// Completion requires a canvas release or click with the original edit authority.
+fn move_reference(
+    response: &Response,
+    camera: &Camera,
+    state: &mut BoardState,
+    source: Option<ViewInput>,
+    start: Option<(Pos2, &FootprintView<'_>)>,
+    dragging: bool,
+    rotation: u16,
+) -> (bool, Option<ReferenceDrag>) {
+    let rect = response.rect;
+    let mut draft = if let Some(draft) = state.reference_drag.take() {
+        if Some(draft.source) != source || secondary_pressed_here(response) {
+            return (true, None);
+        }
+        draft
+    } else if let (Some(source), Some((pointer, footprint))) = (source, start) {
+        state.move_requested = false;
+        let mut draft = ReferenceDrag::new(source, footprint, camera.unsnapped(pointer, rect), dragging);
+        if footprint.physical_reference {
+            draft.rotate_text(rotation);
+        }
+        state.reference_drag = Some(draft);
+        return (true, None);
+    } else {
+        return (false, None);
+    };
+    draft.rotate_text(rotation);
+    let complete = if draft.dragging { response.drag_stopped_by(PointerButton::Primary) } else { response.clicked() };
+    let pointer = if complete || draft.dragging { response.interact_pointer_pos().or_else(|| response.hover_pos()) } else { response.hover_pos() };
+    if let Some(pointer) = pointer.filter(|pointer| rect.contains(*pointer)) {
+        let at = camera.unsnapped(pointer, rect);
+        let (x, y) = repose(at.x_nm - draft.anchor.x_nm, at.y_nm - draft.anchor.y_nm, (draft.rotation, draft.bottom), (0, false));
+        let limit = MAX_REFERENCE_OFFSET_NM;
+        draft.offset = Point { x_nm: (draft.original.x_nm + x).clamp(-limit, limit), y_nm: (draft.original.y_nm + y).clamp(-limit, limit) };
+    }
+    if complete {
+        return (
+            true,
+            (response.contains_pointer() && (draft.offset != draft.original || draft.appearance != draft.original_appearance)).then_some(draft),
+        );
+    }
+    if !draft.dragging || response.ctx.input(|input| input.pointer.primary_down()) {
+        state.reference_drag = Some(draft);
+    }
+    (true, None)
+}
+
+/// Transform resolved pads and openings only for painting; authored snapshots stay intact.
+fn preview(footprint: &mut FootprintView<'_>, draft: &Draft) {
+    let transform = |point| preview_point(point, footprint.position, footprint.rotation, footprint.bottom, draft);
+    for pad in &mut footprint.pads {
+        pad.center = transform(pad.center);
+        pad.copper = pad.copper.map(|points| points.map(transform));
+        pad.plated_slot = pad.plated_slot.map(|slot| slot.map_cap_centres(transform));
+    }
+    for hole in &mut footprint.non_plated_holes {
+        hole.center = transform(hole.center);
+    }
+    for graphic in &mut footprint.graphics {
+        graphic.points = graphic.points.iter().copied().map(transform).collect();
+        if draft.bottom != footprint.bottom {
+            graphic.side = if draft.bottom { Side::Back } else { Side::Front };
+        }
+    }
+    footprint.position = draft.position;
+    footprint.rotation = draft.rotation;
+    footprint.bottom = draft.bottom;
+}
+
+/// Match the footprint's disposable move/rotation/flip preview without changing pad identity.
+/// Unchanged orientation keeps resolved offsets exact; pose changes use whole-degree geometry.
+fn preview_point(point: Point, origin: Point, rotation: u16, bottom: bool, draft: &Draft) -> Point {
+    let (x, y) = repose(point.x_nm - origin.x_nm, point.y_nm - origin.y_nm, (rotation, bottom), (draft.rotation, draft.bottom));
+    Point { x_nm: draft.position.x_nm.saturating_add(x), y_nm: draft.position.y_nm.saturating_add(y) }
+}
+
+/// Move a resolved offset between validated whole-degree poses (rotation, bottom). Equal poses
+/// preserve exact offsets. Same-side changes rotate by the angle difference; a side change
+/// reflects X then rotates by the angle sum, applying the engine's rounding only once.
+pub(super) fn repose(x: i64, y: i64, from: (u16, bool), to: (u16, bool)) -> (i64, i64) {
+    if from == to {
+        return (x, y);
+    }
+    let mirrored = from.1 != to.1;
+    let degrees = if mirrored { (from.0 + to.0) % 360 } else { (to.0 + 360 - from.0) % 360 };
+    rotate_board(if mirrored { -x } else { x }, y, degrees)
+}
+
+/// Project a finished opening with the same physical scale as its footprint lands.
+fn hole_circle(hole: &pcbcraft_engine::board::definition::CircularNpth, camera: &Camera, rect: Rect) -> (Pos2, f32) {
+    let center = camera.screen(hole.center, rect);
+    let edge = camera.screen(Point { x_nm: hole.center.x_nm + hole.diameter_nm, y_nm: hole.center.y_nm }, rect);
+    (center, (edge - center).length() / 2.)
+}
+
+/// Keep copper-layer visibility independent of the board's through openings.
+fn visible_footprint_bounds(
+    footprint: &FootprintView<'_>,
+    pads: &[board::PadDrawing],
+    graphics: &[board::GraphicDrawing],
+    camera: &Camera,
+    rect: Rect,
+) -> Rect {
+    let base = if pads.is_empty() && graphics.is_empty() {
+        Rect::NOTHING
+    } else {
+        board::footprint_bounds(pads, graphics, camera.screen(footprint.position, rect))
+    };
+    footprint.non_plated_holes.iter().fold(base, |bounds, hole| {
+        let (center, radius) = hole_circle(hole, camera, rect);
+        bounds.union(Rect::from_center_size(center, egui::Vec2::splat(radius * 2.)))
+    })
+}
+
+/// When copper is hidden, keep through openings interactive; preserve copper-only behavior otherwise.
+fn footprint_interactive(copper_visible: bool, footprint: &FootprintView<'_>) -> bool {
+    copper_visible || !footprint.non_plated_holes.is_empty()
+}
+
+/// A through opening held back until every footprint in the pass has painted its copper.
+enum Opening {
+    /// Projected centre, radius and selection of a non-plated hole.
+    Hole(Pos2, f32, bool),
+    /// A plated slot with its pad label, styled by its own footprint's pass.
+    Slot(board::SlotOpening),
+}
+
+/// Capture projected openings from the same pose and selection used to paint this footprint:
+/// first the plated slots its land pass held back, in pad order, then its non-plated holes.
+fn collect_openings(
+    openings: &mut Vec<Opening>,
+    slots: &mut Vec<board::SlotOpening>,
+    footprint: &FootprintView<'_>,
+    camera: &Camera,
+    rect: Rect,
+    selected: bool,
+) {
+    openings.extend(slots.drain(..).map(Opening::Slot));
+    openings.extend(footprint.non_plated_holes.iter().map(|hole| {
+        let (center, radius) = hole_circle(hole, camera, rect);
+        Opening::Hole(center, radius, selected)
+    }));
+}
+
+/// Paint openings after every footprint in this pass, including copper from other footprints.
+fn paint_openings(painter: &egui::Painter, openings: Vec<Opening>) {
+    for opening in openings {
+        match opening {
+            Opening::Hole(center, radius, selected) => board::non_plated_hole(painter, center, radius, selected),
+            Opening::Slot(slot) => board::slot_opening(painter, &slot),
+        }
+    }
+}
+
+/// Project physical geometry without deriving dimensions or copper membership from UI state.
+/// Engine memberships drive pad color/visibility; technical graphics retain their layer-role visibility.
+fn drawing(
+    footprint: &FootprintView<'_>,
+    camera: &Camera,
+    rect: egui::Rect,
+    legacy_visible: bool,
+    colors: &FootprintColors,
+) -> (Vec<board::PadDrawing>, Vec<board::GraphicDrawing>) {
+    let pads = footprint
+        .pads
+        .iter()
+        .filter_map(|pad| {
+            let color = pad.copper_layers.as_ref().and_then(|membership| colors.copper(membership));
+            if (pad.copper.is_some() && color.is_none()) || (pad.copper.is_none() && !legacy_visible) {
+                return None;
+            }
+            Some(board::PadDrawing {
+                number: pad.number.clone(),
+                center: camera.screen(pad.center, rect),
+                copper: pad.copper.map(|points| points.map(|p| camera.screen(p, rect))),
+                color,
+                contour: match pad.shape {
+                    pcbcraft_engine::board::definition::PadShape::Rectangle => board::PadContour::Rectangle,
+                    pcbcraft_engine::board::definition::PadShape::RoundedRectangle => board::PadContour::RoundedRectangle {
+                        radius: (camera.screen(Point { x_nm: pad.center.x_nm + pad.corner_radius_nm, y_nm: pad.center.y_nm }, rect)
+                            - camera.screen(pad.center, rect))
+                        .length(),
+                    },
+                    pcbcraft_engine::board::definition::PadShape::Circle => board::PadContour::Circle,
+                    pcbcraft_engine::board::definition::PadShape::Oval => board::PadContour::Oval,
+                },
+                drill_radius: pad.drill_nm.map(|diameter| {
+                    (camera.screen(Point { x_nm: pad.center.x_nm + diameter, y_nm: pad.center.y_nm }, rect) - camera.screen(pad.center, rect))
+                        .length()
+                        / 2.
+                }),
+                plated_slot: pad.plated_slot.map(|slot| {
+                    let screen = |point| camera.screen(point, rect);
+                    let diameter_end = Point { x_nm: pad.center.x_nm + slot.width_nm(), y_nm: pad.center.y_nm };
+                    (slot.cap_centres().map(screen), (screen(diameter_end) - screen(pad.center)).length() / 2.)
+                }),
+                through_hole: pad.through_hole,
+                net: pad.net.clone(),
+            })
+        })
+        .collect();
+    let graphics = footprint
+        .graphics
+        .iter()
+        .filter_map(|graphic| {
+            use pcbcraft_engine::board::definition::GraphicPurpose;
+            let (purpose, style) = match graphic.purpose {
+                GraphicPurpose::Fabrication => (LayerPurpose::Fabrication, board::GraphicStyle::Fabrication),
+                GraphicPurpose::Silkscreen => (LayerPurpose::Silkscreen, board::GraphicStyle::Silkscreen),
+                GraphicPurpose::Courtyard => (LayerPurpose::Courtyard, board::GraphicStyle::Courtyard),
+            };
+            colors.technical(purpose, graphic.side).map(|color| board::GraphicDrawing {
+                points: graphic.points.iter().map(|p| camera.screen(*p, rect)).collect(),
+                style,
+                color: Some(color),
+                closed: graphic.closed,
+                reference: graphic.reference,
+                stroke_width: graphic
+                    .stroke_nm
+                    .map(|width| (camera.screen(Point { x_nm: width, y_nm: 0 }, rect) - camera.screen(Point { x_nm: 0, y_nm: 0 }, rect)).length()),
+            })
+        })
+        .collect();
+    (pads, graphics)
+}
+
+/// Clip an actual segment against a rectangle; an empty corner of a diagonal's bounds is not a hit.
+fn segment_in_box(a: egui::Pos2, b: egui::Pos2, window: egui::Rect) -> bool {
+    let (mut enter, mut leave) = (0_f32, 1_f32);
+    for (start, end, min, max) in [(a.x, b.x, window.left(), window.right()), (a.y, b.y, window.top(), window.bottom())] {
+        let delta = end - start;
+        if delta == 0. {
+            if start < min || start > max {
+                return false;
+            }
+        } else {
+            let (x, y) = ((min - start) / delta, (max - start) / delta);
+            enter = enter.max(x.min(y));
+            leave = leave.min(x.max(y));
+            if enter > leave {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Copper, zone and graphic marquee hits follow physical strokes and via circles, respecting hidden layers
+/// and category filters. A containment box requires the complete object; crossing needs one contact.
+#[allow(clippy::too_many_arguments)]
+fn geometry_for_box(
+    project: BoardView<'_>,
+    camera: &Camera,
+    rect: egui::Rect,
+    state: &BoardState,
+    filters: crate::selection_filters::Filters,
+    window: egui::Rect,
+    crossing: bool,
+) -> pcbcraft_engine::board::clipboard::BoardSelection {
+    use pcbcraft_engine::board::clipboard::BoardSelection;
+    let radius = |nm| (camera.screen(Point { x_nm: nm, y_nm: 0 }, rect) - camera.screen(Point { x_nm: 0, y_nm: 0 }, rect)).length();
+    let stroke = |points: Vec<egui::Pos2>, closed: bool, width: f32| {
+        if crossing {
+            let expanded = window.expand(width / 2.);
+            let count = points.len().saturating_sub(usize::from(!closed));
+            points.iter().copied().zip(points.iter().copied().cycle().skip(1)).take(count).any(|(a, b)| segment_in_box(a, b, expanded))
+        } else {
+            let inset = window.shrink(width / 2.);
+            inset.is_positive() && points.iter().all(|p| inset.contains(*p))
+        }
+    };
+    let drawings = project
+        .drawings()
+        .into_iter()
+        .filter(|d| filters.graphics && !state.hidden_layers.contains(&d.layer.to_string()))
+        .filter(|d| stroke(d.points.iter().map(|p| camera.screen(*p, rect)).collect(), d.closed, d.stroke_nm.map_or(0., radius)))
+        .map(|d| d.id)
+        .collect();
+    let tracks = project
+        .tracks()
+        .iter()
+        .filter(|t| filters.tracks && filters.permits_lock(t.locked) && !state.hidden_layers.contains(&t.layer.to_string()))
+        .filter(|t| stroke(vec![camera.screen(t.start, rect), camera.screen(t.end, rect)], false, radius(t.width_nm)))
+        .map(|t| t.id)
+        .collect();
+    let zones = project
+        .zones()
+        .iter()
+        .filter(|z| filters.zones && !state.hidden_layers.contains(&z.layer.to_string()))
+        .filter(|z| stroke(z.points.iter().map(|p| camera.screen(*p, rect)).collect(), true, 0.))
+        .map(|z| z.id)
+        .collect();
+    let visible_copper = project.layers().iter().any(|l| l.purpose == LayerPurpose::Copper && !state.hidden_layers.contains(&l.id.to_string()));
+    let vias = project
+        .vias()
+        .iter()
+        .filter(|v| filters.vias && filters.permits_lock(v.locked) && visible_copper)
+        .filter(|v| {
+            let center = camera.screen(v.at, rect);
+            let radius = radius(v.diameter_nm / 2);
+            if crossing {
+                window.clamp(center).distance(center) <= radius
+            } else {
+                window.contains_rect(egui::Rect::from_center_size(center, egui::Vec2::splat(radius * 2.)))
+            }
+        })
+        .map(|v| v.id)
+        .collect();
+    BoardSelection { drawings, zones, tracks, vias, ..Default::default() }
+}
+
+/// Select every visible supported physical object through the same geometry/category policy as
+/// a marquee, without requiring a schematic camera or changing the project.
+pub(super) fn all_visible(
+    project: BoardView<'_>,
+    state: &BoardState,
+    filters: crate::selection_filters::Filters,
+    appearance: &crate::board_appearance::Appearance,
+) -> pcbcraft_engine::board::clipboard::BoardSelection {
+    let camera = Camera::default();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100., 100.));
+    let visible = project
+        .setup()
+        .is_none_or(|s| s.layers().iter().any(|l| l.purpose == LayerPurpose::Copper && !state.hidden_layers.contains(&l.id.to_string())));
+    let mut selected = geometry_for_box(project, &camera, rect, state, filters, egui::Rect::EVERYTHING, false);
+    if filters.footprints {
+        let colors = FootprintColors::new(appearance, project, state.active_layer.as_deref(), &state.hidden_layers);
+        selected.footprints = project
+            .footprints()
+            .filter(|f| filters.permits_lock(f.locked))
+            .filter(|f| {
+                let (pads, graphics) = drawing(f, &camera, rect, visible, &colors);
+                visible_footprint_bounds(f, &pads, &graphics, &camera, rect).is_positive()
+            })
+            .map(|f| f.id)
+            .collect();
+    }
+    selected
+}
+
+/// Modifier boxes combine each category independently against the original mixed selection.
+fn combine_box(
+    base: &pcbcraft_engine::board::clipboard::BoardSelection,
+    hits: pcbcraft_engine::board::clipboard::BoardSelection,
+    add: bool,
+    toggle: bool,
+) -> pcbcraft_engine::board::clipboard::BoardSelection {
+    /// Combine one ordered category with toggle taking precedence over additive selection.
+    fn combine<T: Ord + Clone>(base: &BTreeSet<T>, hits: BTreeSet<T>, add: bool, toggle: bool) -> BTreeSet<T> {
+        let mut selection = if add || toggle { base.clone() } else { BTreeSet::new() };
+        for id in hits {
+            if !toggle || !selection.remove(&id) {
+                selection.insert(id);
+            }
+        }
+        selection
+    }
+    pcbcraft_engine::board::clipboard::BoardSelection {
+        footprints: combine(&base.footprints, hits.footprints, add, toggle),
+        drawings: combine(&base.drawings, hits.drawings, add, toggle),
+        zones: combine(&base.zones, hits.zones, add, toggle),
+        tracks: combine(&base.tracks, hits.tracks, add, toggle),
+        vias: combine(&base.vias, hits.vias, add, toggle),
+    }
+}
+
+#[cfg(test)]
+mod clipboard_geometry_tests {
+    use super::*;
+    /// A diagonal crossing is a stroke hit only where the segment actually enters the window.
+    #[test]
+    fn diagonal_corner_and_exact_contact_are_distinct() {
+        let a = egui::pos2(0., 0.);
+        let b = egui::pos2(10., 10.);
+        assert!(!segment_in_box(a, b, egui::Rect::from_min_max(egui::pos2(0., 8.), egui::pos2(2., 10.))));
+        assert!(segment_in_box(a, b, egui::Rect::from_min_max(egui::pos2(4., 4.), egui::pos2(6., 6.))));
+        assert!(segment_in_box(a, b, egui::Rect::from_min_max(egui::pos2(10., 10.), egui::pos2(12., 12.))));
+        assert!(!segment_in_box(egui::pos2(0., 0.), egui::pos2(0., 10.), egui::Rect::from_min_max(egui::pos2(1., 0.), egui::pos2(2., 10.))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pcbcraft_engine::board::definition::CircularNpth;
+
+    /// Crossing includes the visible edge of a physical graphic, while enclosure requires
+    /// its full width rather than only its centerline.
+    #[test]
+    fn graphic_marquee_accounts_for_physical_stroke() {
+        let mut h = crate::tests::harness();
+        h.state_mut().run("project.new", &serde_json::json!({"create_board":true}));
+        h.run();
+        let view = h.state().session().project().unwrap().boards().next().unwrap();
+        let layer = view.layers().into_iter().find(|layer| layer.purpose == LayerPurpose::Outline).unwrap().id;
+        let revision = h.state().session().revision();
+        h.state_mut().run(pcbcraft_engine::ADD_DRAWING, &serde_json::json!({"layer":layer,"points":[{"x_nm":0,"y_nm":0},{"x_nm":10_000_000,"y_nm":0}],"closed":false,"stroke_nm":2_540_000,"expected_revision":revision}));
+        let view = h.state().session().project().unwrap().boards().next().unwrap();
+        let camera = &h.state().views.active.camera;
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000., 700.));
+        let a = camera.screen(Point { x_nm: 0, y_nm: 0 }, rect);
+        let b = camera.screen(Point { x_nm: 10_000_000, y_nm: 0 }, rect);
+        let half = 2_540_000. * camera.unit_step() / pcbcraft_engine::schematic::GRID_NM as f32 / 2.;
+        let state = BoardState::default();
+        let filters = crate::selection_filters::Filters::default();
+        let crossing = egui::Rect::from_min_max(egui::pos2(a.x + 1., a.y + half - 1.), egui::pos2(b.x - 1., a.y + half + 1.));
+        assert_eq!(geometry_for_box(view, camera, rect, &state, filters, crossing, true).drawings.len(), 1);
+        let narrow = egui::Rect::from_min_max(a - egui::vec2(half + 1., half - 1.), b + egui::vec2(half + 1., half - 1.));
+        assert!(geometry_for_box(view, camera, rect, &state, filters, narrow, false).drawings.is_empty());
+        assert_eq!(geometry_for_box(view, camera, rect, &state, filters, narrow.expand(2.), false).drawings.len(), 1);
+    }
+
+    const OFFSET_HOLE: CircularNpth = CircularNpth { center: Point { x_nm: 8_000_000, y_nm: -9_000_000 }, diameter_nm: 3_000_000 };
+
+    /// Publish and place a footprint with a hole; optionally center a later footprint's pad over it.
+    fn offset_hole_fixture(overlap: bool) -> pcbcraft_engine::Session {
+        use pcbcraft_engine::authoring::{Action, Item, Kind, Primitive};
+
+        let hole = OFFSET_HOLE;
+        let mut editor = pcbcraft_engine::authoring::Session::new(Item::new(Kind::Footprint).unwrap(), false).unwrap();
+        editor.execute(editor.revision(), Action::Insert { primitive: Primitive::NonPlatedHole { hole } }).unwrap();
+        let item = editor.snapshot();
+        let pad = item.footprint().unwrap().pads[0].center;
+        placed_fixture(&item, overlap, (hole.center.x_nm - pad.x_nm, hole.center.y_nm - pad.y_nm))
+    }
+
+    /// Make the default footprint's pad 1 a vertical plated slot and centre a later footprint's
+    /// surface pad 2 over the earlier footprint's slot.
+    fn slot_overlap_fixture() -> pcbcraft_engine::Session {
+        use pcbcraft_engine::authoring::{Action, Item, Kind, Primitive};
+        use pcbcraft_engine::board::{
+            definition::{CopperBinding, PadShape},
+            slot::PlatedSlot,
+        };
+
+        let mut editor = pcbcraft_engine::authoring::Session::new(Item::new(Kind::Footprint).unwrap(), false).unwrap();
+        let Primitive::Pad { pad: mut slotted } = editor.snapshot().objects[&1].clone() else { panic!("expected pad 1") };
+        slotted.shape = PadShape::Oval;
+        slotted.width_nm = 800_000;
+        slotted.height_nm = 1_700_000;
+        slotted.corner_radius_nm = 0;
+        slotted.copper = CopperBinding::AllCopper;
+        slotted.drill_nm = None;
+        slotted.plated_slot = Some(PlatedSlot::new(400_000, 1_200_000, 90_000).unwrap());
+        editor.execute(editor.revision(), Action::Replace { object: 1, primitive: Primitive::Pad { pad: slotted } }).unwrap();
+        let item = editor.snapshot();
+        let pads = item.footprint().unwrap().pads;
+        let center = |number: &str| pads.iter().find(|pad| pad.number == number).unwrap().center;
+        let (slot, land) = (center("1"), center("2"));
+        placed_fixture(&item, true, (slot.x_nm - land.x_nm, slot.y_nm - land.y_nm))
+    }
+
+    /// Publish `item` and place it at the origin; with `overlap`, place a second copy at `second`.
+    fn placed_fixture(item: &pcbcraft_engine::authoring::Item, overlap: bool, second: (i64, i64)) -> pcbcraft_engine::Session {
+        use serde_json::json;
+
+        let definition = item.footprint().unwrap();
+        let manifest = json!({"format":pcbcraft_engine::library::LIBRARY_FORMAT,"id":definition.library,"name":"Synthetic fixture","license":definition.license}).to_string();
+        let document = item.export_native().unwrap().to_string();
+        let mut s = pcbcraft_engine::Session::default();
+        s.apply("project.new", &json!({"create_board":true})).unwrap();
+        s.apply(pcbcraft_engine::INITIALIZE_BOARD_SETUP, &json!({"copper_layers":2,"expected_revision":s.revision()})).unwrap();
+        s.execute("library.load_source", &json!({"source":"fixture","documents":{"library.json":manifest,"footprints/mounting.json":document}}))
+            .unwrap();
+        for i in 0..if overlap { 2 } else { 1 } {
+            s.apply(pcbcraft_engine::PLACE_SYMBOL, &json!({"definition":"resistor","x_nm":i*20_000_000,"y_nm":0,"expected_revision":s.revision()}))
+                .unwrap();
+        }
+        let components: Vec<_> = s.project().unwrap().components().map(|component| component.id()).collect();
+        for component in &components {
+            s.apply(pcbcraft_engine::ASSIGN_FOOTPRINT, &json!({"component":component,"library":definition.library,"definition":definition.id,"definition_revision":definition.revision,"mapping":{"1":"1","2":"2"},"expected_revision":s.revision()})).unwrap();
+        }
+        s.apply(pcbcraft_engine::INITIALIZE_UPDATE_BASELINE, &json!({"expected_revision":s.revision()})).unwrap();
+        for (component, (x, y)) in components.iter().zip([(0, 0), second]) {
+            s.apply(pcbcraft_engine::PLACE_ASSIGNED_FOOTPRINT, &json!({"component":component,"x_nm":x,"y_nm":y,"expected_revision":s.revision()}))
+                .unwrap();
+        }
+        s
+    }
+
+    /// A published offset hole remains available to picking and Select All with copper hidden.
+    #[test]
+    fn offset_hole_extends_visible_bounds_with_copper_hidden() {
+        let hole = OFFSET_HOLE;
+        let s = offset_hole_fixture(false);
+        let view = s.project().unwrap().boards().next().unwrap();
+        let mut footprint = view.footprints().next().unwrap();
+        let mut state = BoardState::default();
+        state.hidden_layers.extend(view.layers().into_iter().map(|layer| layer.id.to_string()));
+        let appearance = crate::board_appearance::Appearance::default();
+        let camera = Camera::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 700.));
+        let colors = FootprintColors::new(&appearance, view, None, &state.hidden_layers);
+        let (pads, graphics) = drawing(&footprint, &camera, rect, false, &colors);
+        assert!(pads.is_empty() && graphics.is_empty());
+        let bounds = visible_footprint_bounds(&footprint, &pads, &graphics, &camera, rect);
+        assert!(bounds.contains(camera.screen(hole.center, rect)));
+        assert!(footprint_interactive(false, &footprint));
+        let all = all_visible(view, &state, crate::selection_filters::Filters::default(), &appearance);
+        assert!(all.footprints.contains(&footprint.id));
+        let (pads, graphics) = drawing(&footprint, &camera, rect, true, &FootprintColors::new(&appearance, view, None, &Default::default()));
+        let with_hole = visible_footprint_bounds(&footprint, &pads, &graphics, &camera, rect);
+        footprint.non_plated_holes.clear();
+        let without = visible_footprint_bounds(&footprint, &pads, &graphics, &camera, rect);
+        assert!(with_hole.top() < without.top());
+        assert!(!footprint_interactive(false, &footprint));
+    }
+
+    /// The real board and rotated group-preview painters put the first drill over the second pad.
+    #[test]
+    fn earlier_footprint_opening_paints_over_later_copper() {
+        use crate::editor_view::{EditorView, ViewId};
+        use egui::{Color32, Shape};
+        use pcbcraft_chrome::Tokens;
+
+        let s = offset_hole_fixture(true);
+        let view = s.project().unwrap().boards().next().unwrap();
+        let footprints: Vec<_> = view.footprints().collect();
+        assert_eq!(footprints.len(), 2);
+        let hole = footprints[0].non_plated_holes[0];
+        assert_eq!(hole.center, OFFSET_HOLE.center);
+        assert!(footprints[1].pads.iter().any(|pad| pad.center == hole.center && pad.copper.is_some()));
+        let mut editor = EditorView::new(ViewId(1));
+        editor.sync(&s);
+        let source = editor.input(&s).unwrap();
+        let appearance = crate::board_appearance::Appearance::default();
+        let shift = Point { x_nm: 3_000_000, y_nm: -2_000_000 };
+        for preview in [false, true] {
+            let ctx = egui::Context::default();
+            pcbcraft_chrome::install(&ctx);
+            let mut camera = Camera::board();
+            let mut state = BoardState::default();
+            let mut opening = hole;
+            if preview {
+                state.placement = Some(Placement {
+                    source,
+                    components: footprints.iter().map(|f| f.component.clone()).collect(),
+                    candidate: s.snapshot().unwrap(),
+                    handoff: false,
+                    position: shift,
+                    rotation: 90,
+                });
+                let (x, y) = rotate(hole.center.x_nm, hole.center.y_nm, 1);
+                opening.center = Point { x_nm: x + shift.x_nm, y_nm: y + shift.y_nm };
+            }
+            let mut projected = (Pos2::ZERO, 0.);
+            let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 700.));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let rect = ui.available_rect_before_wrap();
+                show(
+                    ui,
+                    view,
+                    &mut camera,
+                    &mut state,
+                    Some(source),
+                    &BTreeSet::new(),
+                    Default::default(),
+                    &appearance,
+                    preview,
+                    preview,
+                    Navigation::default(),
+                    0,
+                    pcbcraft_chrome::grid::Style::Off,
+                    "PCB canvas",
+                    &[],
+                    &[],
+                    pcbcraft_chrome::units::Unit::Mm,
+                );
+                projected = hole_circle(&opening, &camera, rect);
+            });
+            // This headless pass inspects shapes without a renderer to consume the font atlas updates.
+            output.textures_delta.clear();
+            let (center, radius) = projected;
+            let t = Tokens::get();
+            let ink = if preview { t.icon_active_2 } else { t.board_ink };
+            let copper = output.shapes.iter().rposition(|shape| shape.clip_rect.contains(center) && matches!(&shape.shape,
+                Shape::Path(path) if path.closed && path.fill != Color32::TRANSPARENT && Rect::from_points(&path.points).center().distance(center) < 0.1
+            )).expect("later pad is painted centered on the opening");
+            let opening = output
+                .shapes
+                .iter()
+                .position(|shape| {
+                    shape.clip_rect.contains(center)
+                        && matches!(&shape.shape,
+                            Shape::Circle(circle) if circle.center.distance(center) < 0.1 && (circle.radius - radius).abs() < 0.1
+                                && circle.fill == t.board_canvas && circle.stroke.color == ink
+                        )
+                })
+                .expect("earlier opening is painted with the correct selection outline");
+            assert!(opening > copper, "the later pad would hide the earlier opening (preview={preview})");
+        }
+    }
+
+    /// The real board and rotated group-preview painters put the first footprint's plated slot
+    /// opening, outline and pad label over the second footprint's copper.
+    #[test]
+    fn earlier_footprint_slot_opening_paints_over_later_copper() {
+        use crate::editor_view::{EditorView, ViewId};
+        use egui::{Color32, Shape};
+        use pcbcraft_chrome::Tokens;
+
+        let s = slot_overlap_fixture();
+        let view = s.project().unwrap().boards().next().unwrap();
+        let footprints: Vec<_> = view.footprints().collect();
+        assert_eq!(footprints.len(), 2);
+        let slot = footprints[0].pads.iter().find(|pad| pad.plated_slot.is_some()).expect("earlier footprint has a plated slot").center;
+        assert!(footprints[1].pads.iter().any(|pad| pad.center == slot && pad.copper.is_some() && pad.plated_slot.is_none()));
+        let mut editor = EditorView::new(ViewId(1));
+        editor.sync(&s);
+        let source = editor.input(&s).unwrap();
+        let appearance = crate::board_appearance::Appearance::default();
+        let shift = Point { x_nm: 3_000_000, y_nm: -2_000_000 };
+        for preview in [false, true] {
+            let ctx = egui::Context::default();
+            pcbcraft_chrome::install(&ctx);
+            let mut camera = Camera::board();
+            let mut state = BoardState::default();
+            let mut opening = slot;
+            if preview {
+                state.placement = Some(Placement {
+                    source,
+                    components: footprints.iter().map(|f| f.component.clone()).collect(),
+                    candidate: s.snapshot().unwrap(),
+                    handoff: false,
+                    position: shift,
+                    rotation: 90,
+                });
+                let (x, y) = rotate(slot.x_nm, slot.y_nm, 1);
+                opening = Point { x_nm: x + shift.x_nm, y_nm: y + shift.y_nm };
+            }
+            let mut center = Pos2::ZERO;
+            let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 700.));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let rect = ui.available_rect_before_wrap();
+                show(
+                    ui,
+                    view,
+                    &mut camera,
+                    &mut state,
+                    Some(source),
+                    &BTreeSet::new(),
+                    Default::default(),
+                    &appearance,
+                    preview,
+                    preview,
+                    Navigation::default(),
+                    0,
+                    pcbcraft_chrome::grid::Style::Off,
+                    "PCB canvas",
+                    &[],
+                    &[],
+                    pcbcraft_chrome::units::Unit::Mm,
+                );
+                center = camera.screen(opening, rect);
+            });
+            // This headless pass inspects shapes without a renderer to consume the font atlas updates.
+            output.textures_delta.clear();
+            let t = Tokens::get();
+            let centred = |path: &egui::epaint::PathShape| path.closed && Rect::from_points(&path.points).center().distance(center) < 0.1;
+            let copper = output
+                .shapes
+                .iter()
+                .rposition(|shape| {
+                    shape.clip_rect.contains(center)
+                        && matches!(&shape.shape,
+                            Shape::Path(path) if centred(path) && path.fill != Color32::TRANSPARENT && path.fill != t.board_canvas
+                        )
+                })
+                .expect("later pad is painted centered on the slot");
+            let fill = output
+                .shapes
+                .iter()
+                .position(|shape| matches!(&shape.shape, Shape::Path(path) if centred(path) && path.fill == t.board_canvas))
+                .expect("earlier slot opening is painted");
+            let outline = output
+                .shapes
+                .iter()
+                .rposition(|shape| matches!(&shape.shape, Shape::Path(path) if centred(path) && path.fill == Color32::TRANSPARENT))
+                .expect("earlier slot outline is painted");
+            assert!(fill > copper, "the later pad would hide the earlier slot opening (preview={preview})");
+            assert!(outline > fill, "the slot outline must stay above its opening (preview={preview})");
+        }
+    }
+
+    /// Whole-degree source poses move without changing their resolved offsets; side changes and
+    /// rotations agree with canonical engine geometry within its nanometer rounding precision.
+    #[test]
+    fn repose_preserves_whole_degree_poses() {
+        let local = (3_345_678, 1_234_567);
+        for from_angle in [0, 17, 45, 127, 359] {
+            for from_bottom in [false, true] {
+                let point = rotate_board(if from_bottom { -local.0 } else { local.0 }, local.1, from_angle);
+                let from = (from_angle, from_bottom);
+                assert_eq!(repose(point.0, point.1, from, from), point, "unchanged pose {from:?}");
+                for to_angle in [from_angle, (from_angle + 90) % 360, (from_angle + 37) % 360] {
+                    for to_bottom in [false, true] {
+                        let to = (to_angle, to_bottom);
+                        let expected = rotate_board(if to_bottom { -local.0 } else { local.0 }, local.1, to_angle);
+                        let actual = repose(point.0, point.1, from, to);
+                        assert!(
+                            (actual.0 - expected.0).abs() <= 1 && (actual.1 - expected.1).abs() <= 1,
+                            "{from:?} -> {to:?}: {actual:?} vs {expected:?}"
+                        );
+                    }
+                }
+                assert_eq!(repose(point.0, point.1, from, ((from_angle + 90) % 360, from_bottom)), rotate(point.0, point.1, 1));
+            }
+        }
+    }
+
+    /// A side change mirrors local X about the origin; same-side moves match one combined turn.
+    #[test]
+    fn repose_mirrors_on_flip_and_composes_turns() {
+        assert_eq!(repose(3, 1, (0, false), (0, true)), (-3, 1));
+        assert_eq!(repose(3, 1, (0, false), (90, false)), rotate(3, 1, 1));
+        assert_eq!(repose(3, 1, (90, false), (180, false)), rotate(3, 1, 1));
+        let there = repose(3, 1, (90, false), (90, true));
+        assert_eq!(repose(there.0, there.1, (90, true), (90, false)), (3, 1), "flipping back restores the offset");
+    }
+}

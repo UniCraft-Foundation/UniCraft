@@ -1,0 +1,2949 @@
+//! The Git working format: an entry point and independently editable documents.
+
+use super::part_group_storage::{CompactMemberships, StoredInstances};
+use super::*;
+
+/// The fixed, plain-text entry point inside a project folder.
+pub const ENTRY_POINT: &str = "project.json";
+
+/// Convert the previous entry-point name and board placement into the current folder layout.
+/// Upgrade retired power markers too; unaffected board, sheet and library bytes survive.
+/// Mixed layouts, standalone JSON and unsupported schemas are refused before adoption.
+pub fn convert_legacy_documents(mut documents: Documents) -> Result<Documents, String> {
+    if documents.contains_key(ENTRY_POINT) {
+        return Err("Conversion requires the previous project.pc layout, without project.json.".to_owned());
+    }
+    let entry = documents.remove("project.pc").ok_or("project.pc: missing previous split entry point")?;
+    documents.insert(ENTRY_POINT.to_owned(), entry);
+    migrate_board_layout(super::migrate_power_markers(documents)?, ".")
+}
+
+/// Adopt board-folder and occurrence metadata, moving physical bytes without re-encoding them.
+/// Validation covers both document sets; compatibility IDs depend on UUIDs, never storage paths.
+pub fn migrate_board_layout(mut documents: Documents, root: &str) -> Result<Documents, String> {
+    let original = decode_documents(&documents)?;
+    let migrated = Arc::new(original.with_board_folders(root)?.with_sheet_occurrences()?);
+    let mut canonical = encode_documents(migrated.clone())?;
+    documents.insert(ENTRY_POINT.to_owned(), canonical.remove(ENTRY_POINT).ok_or("missing encoded entry point")?);
+    if let (Some(before), Some(after)) = (original.board_document_path(), migrated.board_document_path())
+        && before != after
+    {
+        let board = documents.remove(&before).ok_or("missing original board document")?;
+        documents.insert(after, board);
+    }
+    if let Some(path) = migrated.instances_document_path() {
+        documents.insert(path.clone(), canonical.remove(&path).ok_or("missing encoded instance document")?);
+    }
+    decode_documents(&documents)?;
+    Ok(documents)
+}
+/// Each JSON document is bounded independently; large projects need not fit in one legacy file.
+pub const MAX_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+/// Bound total decoded documents below the packed-file limit, leaving room for ZIP metadata.
+pub const MAX_DOCUMENTS_BYTES: usize = 48 * 1024 * 1024;
+/// Bound directory metadata as well as payload allocation.
+pub const MAX_DOCUMENTS: usize = 4096;
+/// The sole project entry-point version emitted by the native writer.
+pub const CURRENT_PROJECT_FORMAT: &str = "pcbcraft-project/68";
+const PRE_INTENT_PROJECT_FORMAT: &str = "pcbcraft-project/63";
+const PRE_RECIPE_PROJECT_FORMAT: &str = "pcbcraft-project/61";
+const PRE_APPEARANCE_PROJECT_FORMAT: &str = "pcbcraft-project/62";
+const LEGACY_APPEARANCE_PROJECT_FORMAT: &str = "pcbcraft-project/52";
+const FOLDER_PROJECT_FORMAT: &str = "pcbcraft-project/14";
+const OCCURRENCE_PROJECT_FORMAT: &str = "pcbcraft-project/16";
+const NET_PROJECT_FORMAT: &str = "pcbcraft-project/17";
+const CLASS_PROJECT_FORMAT: &str = "pcbcraft-project/20";
+const BINDING_PROJECT_FORMAT: &str = "pcbcraft-project/21";
+const PARAMETER_PROJECT_FORMAT: &str = "pcbcraft-project/22";
+const GENERATED_NET_PROJECT_FORMAT: &str = "pcbcraft-project/23";
+const DESIGNATOR_LOCK_PROJECT_FORMAT: &str = "pcbcraft-project/51";
+const PART_GROUP_PROJECT_FORMAT: &str = "pcbcraft-project/24";
+const ASSEMBLY_PROFILE_PROJECT_FORMAT: &str = "pcbcraft-project/36";
+const COMPACT_PART_GROUP_PROJECT_FORMAT: &str = "pcbcraft-project/39";
+const PAIR_PROJECT_FORMAT: &str = "pcbcraft-project/45";
+// Read-only recipe envelopes from earlier builds.
+const OUTPUT_RECIPE_PROJECT_FORMAT: &str = "pcbcraft-project/47";
+const RECIPE_LOCK_PROJECT_FORMAT: &str = "pcbcraft-project/57";
+const RECIPE_PIN_FUNCTION_PROJECT_FORMAT: &str = "pcbcraft-project/60";
+const PIN_FUNCTION_PROJECT_FORMAT: &str = "pcbcraft-project/48";
+const PIN_FUNCTION_LOCK_PROJECT_FORMAT: &str = "pcbcraft-project/56";
+const NO_CONNECT_PROJECT_FORMAT: &str = "pcbcraft-project/19";
+const INSTANCES_FORMAT: &str = "pcbcraft-instances/1";
+const NET_INSTANCES_FORMAT: &str = "pcbcraft-instances/2";
+const BINDING_INSTANCES_FORMAT: &str = "pcbcraft-instances/3";
+const GENERATED_NET_INSTANCES_FORMAT: &str = "pcbcraft-instances/4";
+const PART_GROUP_INSTANCES_FORMAT: &str = "pcbcraft-instances/5";
+const COMPACT_PART_GROUP_INSTANCES_FORMAT: &str = "pcbcraft-instances/7";
+const PAIR_INSTANCES_FORMAT: &str = "pcbcraft-instances/8";
+const PRE_APPEARANCE_INSTANCES_FORMAT: &str = "pcbcraft-instances/9";
+const PRE_INTENT_INSTANCES_FORMAT: &str = "pcbcraft-instances/10";
+/// Current board-owned instance format, including optional net wire appearance and authored electrical intent.
+pub const CURRENT_INSTANCES_FORMAT: &str = "pcbcraft-instances/12";
+const FIELDS_PROJECT_FORMAT: &str = "pcbcraft-project/11";
+const OPTIONAL_BOARD_FIELDS_PROJECT_FORMAT: &str = "pcbcraft-project/12";
+const PART_PROJECT_FORMAT: &str = "pcbcraft-project/15";
+const SCHEMATIC_PACKAGES_PROJECT_FORMAT: &str = "pcbcraft-project/13";
+const GENERATED_SHEET_FORMAT: &str = "pcbcraft-sheet/7";
+const WIRE_END_SHEET_FORMAT: &str = "pcbcraft-sheet/8";
+const PAGE_SHEET_FORMAT: &str = "pcbcraft-sheet/9";
+/// Current sheet write format. Raw snapshots may omit paper until opened for editing.
+pub const CURRENT_SHEET_FORMAT: &str = "pcbcraft-sheet/10";
+pub(super) const SHEET_PIN_FORMAT: &str = "pcbcraft-sheet/11";
+const MIRROR_SHEET_FORMAT: &str = "pcbcraft-sheet/6";
+const TEXT_LAYOUT_FORMAT: &str = "pcbcraft-sheet/5";
+const FIELDS_SHEET_FORMAT: &str = "pcbcraft-sheet/4";
+const PROJECT_FORMAT: &str = "pcbcraft-project/6";
+const WATERMARK_PROJECT_FORMAT: &str = "pcbcraft-project/7";
+const OPTIONAL_BOARD_PROJECT_FORMAT: &str = "pcbcraft-project/9";
+const PREVIOUS_PROJECT_FORMAT: &str = "pcbcraft-project/5";
+/// The oldest entry-point format accepted by the split project reader. This is not the write format.
+pub const OLDEST_READABLE_PROJECT_FORMAT: &str = PREVIOUS_PROJECT_FORMAT;
+const SHEET_FORMAT: &str = "pcbcraft-sheet/1";
+const HIERARCHY_FORMAT: &str = "pcbcraft-sheet/2";
+const NAMED_FORMAT: &str = "pcbcraft-sheet/3";
+const ASSIGNED_VIA_BOARD_FORMAT: &str = "pcbcraft-board/24";
+const ZONE_BOARD_FORMAT: &str = "pcbcraft-board/20";
+const RULES_BOARD_FORMAT: &str = "pcbcraft-board/19";
+const ORIGIN_BOARD_FORMAT: &str = "pcbcraft-board/21";
+const ARC_BOARD_FORMAT: &str = "pcbcraft-board/26";
+const LOCKED_FOOTPRINT_BOARD_FORMAT: &str = "pcbcraft-board/34";
+const ARC_LOCKED_FOOTPRINT_BOARD_FORMAT: &str = "pcbcraft-board/35";
+const TEARDROP_BOARD_FORMAT: &str = "pcbcraft-board/37";
+const GROUP_BOARD_FORMAT: &str = "pcbcraft-board/41";
+/// The format 42 vocabulary without test-point marks; still read, never written.
+const UNMARKED_BOARD_FORMAT: &str = "pcbcraft-board/42";
+/// The format 43 vocabulary adds optional test-point marks; still read, never written.
+const MARKED_BOARD_FORMAT: &str = "pcbcraft-board/43";
+/// Current board write format: the format 43 vocabulary plus the explicit zone island-removal policy.
+pub const CURRENT_BOARD_FORMAT: &str = "pcbcraft-board/59";
+const PROFILE_BOARD_FORMAT: &str = "pcbcraft-board/22";
+const STACK_BOARD_FORMAT: &str = "pcbcraft-board/23";
+const REPORT_BOARD_FORMAT: &str = "pcbcraft-board/25";
+const BOARD_FORMAT: &str = "pcbcraft-board/1";
+const CONFIGURED_BOARD_FORMAT: &str = "pcbcraft-board/2";
+const MATERIAL_BOARD_FORMAT: &str = "pcbcraft-board/3";
+const ROTATED_BOARD_FORMAT: &str = "pcbcraft-board/4";
+const PHYSICAL_BOARD_FORMAT: &str = "pcbcraft-board/5";
+const SILKSCREEN_BOARD_FORMAT: &str = "pcbcraft-board/6";
+const ASSIGNED_BOARD_FORMAT: &str = "pcbcraft-board/7";
+const OUTLINE_BOARD_FORMAT: &str = "pcbcraft-board/8";
+const DRAWING_BOARD_FORMAT: &str = "pcbcraft-board/9";
+const BASELINE_BOARD_FORMAT: &str = "pcbcraft-board/10";
+const INTENT_BOARD_FORMAT: &str = "pcbcraft-board/11";
+const TRACK_BOARD_FORMAT: &str = "pcbcraft-board/12";
+const VIA_BOARD_FORMAT: &str = "pcbcraft-board/13";
+const SIDE_BOARD_FORMAT: &str = "pcbcraft-board/14";
+const REFERENCE_BOARD_FORMAT: &str = "pcbcraft-board/15";
+const LOCKED_COPPER_BOARD_FORMAT: &str = "pcbcraft-board/18";
+const MULTIPAD_BOARD_FORMAT: &str = "pcbcraft-board/17";
+const STROKED_BOARD_FORMAT: &str = "pcbcraft-board/16";
+
+/// Relative portable paths and exact document bytes; folders carry no hash manifest.
+pub type Documents = BTreeMap<String, Vec<u8>>;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SheetReference {
+    id: Uuid,
+    name: String,
+    file: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectDocument {
+    format: String,
+    #[serde(default, deserialize_with = "present")]
+    schematic_instances: Option<StoredInstances>,
+    #[serde(default, deserialize_with = "present")]
+    net_classes: Option<crate::net_classes::Catalog>,
+    #[serde(default, deserialize_with = "present")]
+    part_groups: Option<crate::part_groups::Catalog>,
+    #[serde(default, deserialize_with = "present")]
+    footprint_choices: Option<Vec<crate::board::assignment::Assignment>>,
+    #[serde(default, deserialize_with = "present")]
+    boards: Option<Vec<BoardReference>>,
+    #[serde(default, deserialize_with = "present")]
+    layout_root: Option<String>,
+    id: Uuid,
+    name: String,
+    #[serde(default, deserialize_with = "present")]
+    numeric_id_high_water: Option<u64>,
+    #[serde(default, deserialize_with = "present")]
+    parameters: Option<crate::parameters::Parameters>,
+    #[serde(default, deserialize_with = "present")]
+    assembly_profiles: Option<crate::board::assembly_profile::Catalog>,
+    #[serde(default, deserialize_with = "crate::board::output_recipe::stored_recipes")]
+    output_recipes: Option<Vec<crate::board::output_recipe::Recipe>>,
+    sheets: Vec<SheetReference>,
+    components: Vec<ComponentRecord<'static>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstancesDocument {
+    format: String,
+    board: Uuid,
+    circuit_uses: Vec<crate::instances::CircuitUse>,
+    sheet_occurrences: Vec<crate::instances::SheetOccurrence>,
+    #[serde(default, deserialize_with = "present")]
+    net_registry: Option<crate::nets::Registry>,
+    #[serde(default, deserialize_with = "crate::part_groups::stored_memberships")]
+    part_group_memberships: Option<Vec<crate::part_groups::Membership>>,
+    #[serde(default, deserialize_with = "super::part_group_storage::compact_value")]
+    compact_part_group_memberships: Option<CompactMemberships>,
+}
+
+/// Storage-version-specific board registrations never become independent physical identities.
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+enum BoardReference {
+    Flat(crate::board::identity::Registration),
+    Folder(FolderReference),
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct FolderReference {
+    id: Uuid,
+    name: String,
+    folder: String,
+}
+
+impl ProjectDocument {
+    /// Resolve the layout and shared record vocabulary. Envelope-specific restrictions are
+    /// validated separately against the original format.
+    fn layout_format(&self) -> &str {
+        match self.format.as_str() {
+            COMPACT_PART_GROUP_PROJECT_FORMAT => PART_GROUP_PROJECT_FORMAT,
+            PRE_RECIPE_PROJECT_FORMAT
+            | PRE_APPEARANCE_PROJECT_FORMAT
+            | LEGACY_APPEARANCE_PROJECT_FORMAT
+            | PRE_INTENT_PROJECT_FORMAT
+            | CURRENT_PROJECT_FORMAT => PIN_FUNCTION_LOCK_PROJECT_FORMAT,
+            OUTPUT_RECIPE_PROJECT_FORMAT => ASSEMBLY_PROFILE_PROJECT_FORMAT,
+            RECIPE_LOCK_PROJECT_FORMAT => DESIGNATOR_LOCK_PROJECT_FORMAT,
+            RECIPE_PIN_FUNCTION_PROJECT_FORMAT => PIN_FUNCTION_LOCK_PROJECT_FORMAT,
+            format => format,
+        }
+    }
+
+    /// Resolve only registered storage paths, refusing mixed vocabularies and unsafe roots.
+    fn registry(&self) -> Result<(Option<Vec<crate::board::identity::Registration>>, Option<layout::Layout>), String> {
+        let foldered = matches!(
+            self.layout_format(),
+            FOLDER_PROJECT_FORMAT
+                | OCCURRENCE_PROJECT_FORMAT
+                | NET_PROJECT_FORMAT
+                | NO_CONNECT_PROJECT_FORMAT
+                | CLASS_PROJECT_FORMAT
+                | BINDING_PROJECT_FORMAT
+                | PARAMETER_PROJECT_FORMAT
+                | GENERATED_NET_PROJECT_FORMAT
+                | DESIGNATOR_LOCK_PROJECT_FORMAT
+                | ASSEMBLY_PROFILE_PROJECT_FORMAT
+                | PART_GROUP_PROJECT_FORMAT
+                | PAIR_PROJECT_FORMAT
+                | PIN_FUNCTION_PROJECT_FORMAT
+                | PIN_FUNCTION_LOCK_PROJECT_FORMAT
+        ) || (self.format == PART_PROJECT_FORMAT && self.layout_root.is_some());
+        if foldered != self.layout_root.is_some() {
+            return Err(format!("{ENTRY_POINT}: layout_root requires a supported board-folder project format"));
+        }
+        if foldered && self.boards.is_none() {
+            return Err(format!("{ENTRY_POINT}: board-folder formats require a board registry"));
+        }
+        let mut folder = None;
+        let records = self
+            .boards
+            .as_ref()
+            .map(|records| {
+                if records.len() > 1 {
+                    return Err("this format supports zero or one physical board".to_owned());
+                }
+                records
+                    .iter()
+                    .map(|record| match record {
+                        BoardReference::Flat(record) if !foldered => Ok(record.clone()),
+                        BoardReference::Folder(record) if foldered && layout::portable_segment(&record.folder) => {
+                            folder = Some(record.folder.clone());
+                            Ok(crate::board::identity::Registration { id: record.id, name: record.name.clone(), file: "board.json".into() })
+                        }
+                        _ => Err(format!("{ENTRY_POINT}: incompatible board registration and project format")),
+                    })
+                    .collect::<Result<Vec<_>, String>>()
+            })
+            .transpose()?;
+        let layout = self
+            .layout_root
+            .as_ref()
+            .map(|root| {
+                if !layout::valid_root(root) {
+                    return Err(format!("{ENTRY_POINT}: invalid layout_root"));
+                }
+                Ok(layout::Layout { root: root.clone(), folder })
+            })
+            .transpose()?;
+        Ok((records, layout))
+    }
+}
+
+/// Resolve a stored project's sole physical path before bounded filesystem reads.
+/// Full decoding still validates identities, schemas and exact document ownership.
+pub fn project_board_path(entry: &[u8]) -> Result<Option<String>, String> {
+    let project: ProjectDocument = read_versioned(ENTRY_POINT, entry)?;
+    let (records, layout) = project.registry()?;
+    if let Some(layout) = layout {
+        Ok(layout.folder.map(|folder| {
+            if layout.root == "." { format!("boards/{folder}/board.json") } else { format!("{}/boards/{folder}/board.json", layout.root) }
+        }))
+    } else {
+        Ok((!records.is_some_and(|records| records.is_empty())).then(|| "board.json".into()))
+    }
+}
+
+/// Read an explicit board identity from the typed project registry without using a path as identity.
+pub fn project_registered_board_id(entry: &[u8]) -> Result<Option<Uuid>, String> {
+    let project: ProjectDocument = read_versioned(ENTRY_POINT, entry)?;
+    Ok(project.registry()?.0.and_then(|records| records.first().map(|record| record.id)))
+}
+
+/// Read the declared storage namespace without guessing ownership from directory contents.
+pub fn project_layout_root(entry: &[u8]) -> Result<Option<String>, String> {
+    let project: ProjectDocument = read_versioned(ENTRY_POINT, entry)?;
+    Ok(project.registry()?.1.map(|layout| layout.root))
+}
+
+/// Resolve only the registered current-format instance document; older layouts own no such file.
+/// Schematic-only records are embedded in the entry point and have no separate managed path.
+pub fn project_instances_path(entry: &[u8]) -> Result<Option<String>, String> {
+    let project: ProjectDocument = read_versioned(ENTRY_POINT, entry)?;
+    if !matches!(
+        project.layout_format(),
+        OCCURRENCE_PROJECT_FORMAT
+            | NET_PROJECT_FORMAT
+            | NO_CONNECT_PROJECT_FORMAT
+            | CLASS_PROJECT_FORMAT
+            | BINDING_PROJECT_FORMAT
+            | PARAMETER_PROJECT_FORMAT
+            | GENERATED_NET_PROJECT_FORMAT
+            | DESIGNATOR_LOCK_PROJECT_FORMAT
+            | ASSEMBLY_PROFILE_PROJECT_FORMAT
+            | PART_GROUP_PROJECT_FORMAT
+            | PAIR_PROJECT_FORMAT
+            | PIN_FUNCTION_PROJECT_FORMAT
+            | PIN_FUNCTION_LOCK_PROJECT_FORMAT
+    ) {
+        return Ok(None);
+    }
+    Ok(project_board_path(entry)?.and_then(|path| path.strip_suffix("board.json").map(|prefix| format!("{prefix}instances.json"))))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SheetDocument {
+    format: String,
+    id: Uuid,
+    #[serde(default, deserialize_with = "present")]
+    labels: Option<Vec<crate::hierarchy::Label>>,
+    #[serde(default, deserialize_with = "present")]
+    net_labels: Option<Vec<crate::net_labels::Label>>,
+    #[serde(default, deserialize_with = "present")]
+    subsheets: Option<Vec<crate::hierarchy::SheetSymbol>>,
+    symbols: Vec<Placement<'static>>,
+    junctions: Vec<Junction>,
+    wires: Vec<Connection<'static>>,
+    #[serde(default, deserialize_with = "present")]
+    generated_legs: Option<Vec<GeneratedLegRecord<'static>>>,
+    #[serde(default, deserialize_with = "present")]
+    no_connect_ends: Option<Vec<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    page: Option<crate::sheets::page::Record>,
+    #[serde(default, deserialize_with = "present")]
+    parameters: Option<crate::parameters::Parameters>,
+}
+
+/// Persisted provenance for a leg drawn by a retained named-contact pose. The exact wire
+/// endpoints and bends are recorded so edits make the route authored again.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GeneratedLegRecord<'a> {
+    wire: u64,
+    end: Endpoint<'a>,
+    other: Endpoint<'a>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    bends: Option<Vec<Point>>,
+}
+
+impl From<&crate::wire::GeneratedLeg> for GeneratedLegRecord<'static> {
+    fn from(leg: &crate::wire::GeneratedLeg) -> Self {
+        Self { wire: leg.wire, end: leg.end.into(), other: leg.other.into(), bends: leg.bends.clone() }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoardDocument {
+    format: String,
+    #[serde(default, deserialize_with = "present")]
+    arcs: Option<Vec<crate::board::arc::ArcTrack>>,
+    #[serde(default, deserialize_with = "present")]
+    teardrops: Option<Vec<crate::board::teardrop::Record>>,
+    #[serde(default, deserialize_with = "present")]
+    zones: Option<Vec<Box<serde_json::value::RawValue>>>,
+    #[serde(default, deserialize_with = "present")]
+    rules: Option<crate::board::rules::Settings>,
+    #[serde(default, deserialize_with = "present")]
+    placement_origin: Option<crate::board::origin::Origin>,
+    #[serde(default, deserialize_with = "present")]
+    assembly_profiles: Option<Vec<crate::board::assembly_profile::Adoption>>,
+    #[serde(default, deserialize_with = "present")]
+    baseline: Option<crate::board::update::Baseline>,
+    #[serde(default, deserialize_with = "present")]
+    setup: Option<Box<serde_json::value::RawValue>>,
+    #[serde(default, deserialize_with = "present")]
+    silkscreen: Option<crate::board::silkscreen::Settings>,
+    #[serde(default, deserialize_with = "present")]
+    assignments: Option<Vec<crate::board::assignment::Assignment>>,
+    #[serde(default, deserialize_with = "present")]
+    outline: Option<crate::board::outline::Outline>,
+    #[serde(default, deserialize_with = "present")]
+    graphics: Option<crate::board::drawing::Drawings>,
+    #[serde(default, deserialize_with = "present")]
+    tracks: Option<Vec<crate::board::track::Track>>,
+    #[serde(default, deserialize_with = "present")]
+    vias: Option<Vec<crate::board::track::Via>>,
+    #[serde(default, deserialize_with = "super::present")]
+    test_points: Option<Vec<crate::board::test_points::Record>>,
+    footprints: Vec<Footprint>,
+}
+
+/// Accept only paths owned by this format. Pinned item identities must match their files on decode.
+pub fn is_document_path(path: &str) -> bool {
+    if path == ENTRY_POINT || path == "board.json" || layout::is_board_path(path) || layout::is_instances_path(path) {
+        return true;
+    }
+    let pieces: Vec<_> = path.split('/').collect();
+    match pieces.as_slice() {
+        ["sheets", name] => name.strip_suffix(".json").and_then(|name| Uuid::parse_str(name).ok()).is_some(),
+        ["library", "symbols" | "footprints" | "parts" | "categories" | "manufacturer-parts", library, name] => {
+            let id = |text: &str| {
+                (1..=64).contains(&text.len())
+                    && text.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+                    && !text.starts_with('-')
+                    && !text.ends_with('-')
+            };
+            id(library)
+                && name
+                    .strip_suffix(".json")
+                    .and_then(|name| name.rsplit_once(".r"))
+                    .is_some_and(|(symbol, revision)| id(symbol) && revision.parse::<u32>().is_ok_and(|revision| revision > 0))
+        }
+        _ => false,
+    }
+}
+
+/// Bound and validate every part before returning a project. A failed decode returns no partial project.
+/// Parse each sheet once, collecting interfaces before resolving wire endpoint ownership.
+/// Reject locked tracks or vias under older board headers; board format 18 requires
+/// at least one authored track or via lock. Board format 19 requires validated rules and
+/// may also carry locks; older board headers reject the rules field. Board format 21
+/// requires a validated placement origin and may carry rules and every earlier field.
+/// Format 26 requires arcs without active footprint locks; format 34 requires an active
+/// footprint lock without arcs; format 35 requires both. Other compatible records keep
+/// their existing validation rules. Formats 27–33 are not supported. Missing footprint
+/// locks default to false. Board format 22 requires a nonempty assembly profile adoption
+/// list. Board format 23 requires an authored stack field and allows adoptions alongside
+/// the earlier board fields.
+/// Project/17 requires a nonempty validated net registry in the sole instance home;
+/// older project/instance headers refuse that vocabulary instead of discarding it.
+/// Project/24 and project/39 require a nonempty part-group catalog. Expanded memberships use
+/// board-owned instances/5, and compact memberships use instances/7 with a bounded UUID dictionary.
+/// Project/36 requires pinned assembly profiles and allows either group membership encoding.
+/// Project/45 requires differential pairs and board-owned instances/8; assembly profiles and
+/// either group membership encoding remain optional under those headers.
+/// Project/51 requires an active designator lock. Differential pairs are optional;
+/// board-owned pairs still use instances/8 with either group membership encoding.
+/// Project/61 uses the project/56 vocabulary with optional designator locks and accepts
+/// instances/9, where the registry, pairs and either membership encoding are optional.
+/// Project/62 adds optional output recipes for the registered board. When present, the
+/// list is nonempty.
+/// The older recipe envelopes stay readable and require recipes: project/47 follows project/36
+/// without requiring profiles, project/57 follows project/51, and project/60 follows project/56
+/// with optional designator locks.
+/// Board format 24 requires explicit via intent and accepts optional extended stack fields
+/// and assembly profile adoptions. Earlier headers refuse via intent.
+/// Board format 25 requires a thermal/insulation material report and accepts assigned vias,
+/// assembly profiles and extended stack fields optionally. Earlier headers refuse the reports.
+pub fn decode_documents(documents: &Documents) -> Result<Arc<Project>, String> {
+    check_documents(documents)?;
+    let mut project: ProjectDocument = parse_versioned(documents, ENTRY_POINT)?;
+    let mut compact_part_groups = project.format == COMPACT_PART_GROUP_PROJECT_FORMAT;
+    let current_format = project.format == CURRENT_PROJECT_FORMAT;
+    let legacy_appearance = project.format == LEGACY_APPEARANCE_PROJECT_FORMAT;
+    let pre_intent = project.format == PRE_INTENT_PROJECT_FORMAT;
+    let supports_appearance = current_format || pre_intent || legacy_appearance;
+    let canonical_instances = match project.format.as_str() {
+        CURRENT_PROJECT_FORMAT => Some(CURRENT_INSTANCES_FORMAT),
+        PRE_INTENT_PROJECT_FORMAT => Some(PRE_INTENT_INSTANCES_FORMAT),
+        PRE_RECIPE_PROJECT_FORMAT | PRE_APPEARANCE_PROJECT_FORMAT | LEGACY_APPEARANCE_PROJECT_FORMAT => Some(PRE_APPEARANCE_INSTANCES_FORMAT),
+        _ => None,
+    };
+    let supports_optional_recipes = current_format || pre_intent || project.format == PRE_APPEARANCE_PROJECT_FORMAT;
+    let recipe_format =
+        matches!(project.format.as_str(), OUTPUT_RECIPE_PROJECT_FORMAT | RECIPE_LOCK_PROJECT_FORMAT | RECIPE_PIN_FUNCTION_PROJECT_FORMAT);
+    let optional_locks = canonical_instances.is_some() || project.format == RECIPE_PIN_FUNCTION_PROJECT_FORMAT;
+    // Recipes were required in the three feature-selected envelopes and optional from /62 onward.
+    if (if recipe_format { project.output_recipes.is_none() } else { !supports_optional_recipes && project.output_recipes.is_some() })
+        || project.output_recipes.as_ref().is_some_and(Vec::is_empty)
+    {
+        return Err(
+            "project.json: output_recipes requires project format 47, 57, 60, 62, 63 or 68 and a nonempty array; formats 47, 57 and 60 require it."
+                .into(),
+        );
+    }
+    let mut output_recipes = project.output_recipes.take().unwrap_or_default();
+    // The current envelope shares the project/56 vocabulary but makes locks optional.
+    let layout_format = project.layout_format().to_owned();
+    let incoming_format = std::mem::replace(&mut project.format, layout_format);
+    // Project/22 is a superset of project/21: it requires nonempty project parameters, and its
+    // net-class catalog, class assignments, net registry and no-connect intent are optional.
+    let lock_format = matches!(project.format.as_str(), DESIGNATOR_LOCK_PROJECT_FORMAT | PIN_FUNCTION_LOCK_PROJECT_FORMAT);
+    let profile_format = project.format == ASSEMBLY_PROFILE_PROJECT_FORMAT;
+    let pair_format = project.format == PAIR_PROJECT_FORMAT;
+    let pin_function_format = matches!(project.format.as_str(), PIN_FUNCTION_PROJECT_FORMAT | PIN_FUNCTION_LOCK_PROJECT_FORMAT);
+    if !lock_format && !pair_format && !pin_function_format && !recipe_format {
+        check_project_field(&incoming_format, "assembly_profiles", profile_format, project.assembly_profiles.is_some())?;
+    }
+    if project.assembly_profiles.as_ref().is_some_and(|catalog| catalog.is_empty()) {
+        return Err(format!("{ENTRY_POINT}: assembly_profiles must be nonempty when present in {incoming_format}."));
+    }
+    let profile_catalog = project.assembly_profiles.take().unwrap_or_default();
+    let parameter_format = project.format == PARAMETER_PROJECT_FORMAT;
+    if project.components.iter().any(|part| part.designator_locked == Some(false)) {
+        return Err(format!("{ENTRY_POINT}: designator_locked must be true when present in {incoming_format}; omit unlocked flags."));
+    }
+    if !optional_locks {
+        let has_lock = project.components.iter().any(|part| part.designator_locked.is_some());
+        if lock_format && !has_lock {
+            return Err(format!("{ENTRY_POINT}: {incoming_format} requires at least one true designator_locked flag."));
+        }
+        check_project_field(&incoming_format, "designator_locked", lock_format, has_lock)?;
+    }
+    let occurrences = matches!(
+        project.format.as_str(),
+        OCCURRENCE_PROJECT_FORMAT
+            | NET_PROJECT_FORMAT
+            | NO_CONNECT_PROJECT_FORMAT
+            | CLASS_PROJECT_FORMAT
+            | BINDING_PROJECT_FORMAT
+            | PARAMETER_PROJECT_FORMAT
+            | GENERATED_NET_PROJECT_FORMAT
+            | DESIGNATOR_LOCK_PROJECT_FORMAT
+            | ASSEMBLY_PROFILE_PROJECT_FORMAT
+            | PART_GROUP_PROJECT_FORMAT
+            | PAIR_PROJECT_FORMAT
+            | PIN_FUNCTION_PROJECT_FORMAT
+            | PIN_FUNCTION_LOCK_PROJECT_FORMAT
+    );
+    let net_format = project.format == NET_PROJECT_FORMAT;
+    let binding_format = project.format == BINDING_PROJECT_FORMAT;
+    let generated_net_format = project.format == GENERATED_NET_PROJECT_FORMAT;
+    // Project/24 is a superset of project/23: it requires a nonempty part-group catalog,
+    // and every record project/23 accepts is optional, including generated net numbers.
+    let part_group_format = project.format == PART_GROUP_PROJECT_FORMAT;
+    let optional_part_groups = lock_format || profile_format || pair_format || pin_function_format;
+    let supports_part_groups = part_group_format || optional_part_groups;
+    let superset_format = generated_net_format || supports_part_groups;
+    let class_format = matches!(project.format.as_str(), CLASS_PROJECT_FORMAT | BINDING_PROJECT_FORMAT);
+    let no_connect_format = matches!(
+        project.format.as_str(),
+        NO_CONNECT_PROJECT_FORMAT
+            | CLASS_PROJECT_FORMAT
+            | BINDING_PROJECT_FORMAT
+            | PARAMETER_PROJECT_FORMAT
+            | GENERATED_NET_PROJECT_FORMAT
+            | DESIGNATOR_LOCK_PROJECT_FORMAT
+            | ASSEMBLY_PROFILE_PROJECT_FORMAT
+            | PART_GROUP_PROJECT_FORMAT
+            | PAIR_PROJECT_FORMAT
+            | PIN_FUNCTION_PROJECT_FORMAT
+            | PIN_FUNCTION_LOCK_PROJECT_FORMAT
+    );
+    if !parameter_format && !superset_format {
+        check_project_field(&incoming_format, "net_classes", class_format, project.net_classes.is_some())?;
+    }
+    if !superset_format {
+        check_project_field(&incoming_format, "parameters", parameter_format, project.parameters.is_some())?;
+    } else if project.parameters.as_ref().is_some_and(|items| items.is_empty()) {
+        return Err(format!("{ENTRY_POINT}: parameters must be nonempty when present in {incoming_format}."));
+    }
+    let project_parameters = project.parameters.take().unwrap_or_default();
+    if parameter_format && project_parameters.is_empty() {
+        return Err("Empty project parameter lists must be omitted.".into());
+    }
+    crate::parameters::check(&project_parameters, crate::parameters::Scope::Project).map_err(|error| format!("{ENTRY_POINT}: {error}"))?;
+    if !optional_part_groups {
+        check_project_field(&incoming_format, "part_groups", part_group_format, project.part_groups.is_some())?;
+    }
+    let mut part_groups = project.part_groups.take();
+    if let Some(catalog) = &mut part_groups {
+        catalog.validate()?;
+        if catalog.groups.is_empty() {
+            return Err("Empty part-group catalogs must be omitted.".into());
+        }
+        catalog.groups.sort_by_key(|group| group.id);
+    }
+    let mut net_classes = project.net_classes.take();
+    if let Some(catalog) = &mut net_classes {
+        catalog.validate()?;
+        if catalog.definitions.is_empty() {
+            return Err("Empty net-class catalogs must be omitted.".into());
+        }
+        catalog.definitions.sort_by_key(|class| class.id);
+    }
+    if !no_connect_format && project.components.iter().any(|part| part.no_connects.is_some()) {
+        return Err(format!("{ENTRY_POINT}: no_connects are not allowed in {incoming_format}."));
+    }
+    if !pin_function_format && project.components.iter().any(|part| part.pin_functions.is_some()) {
+        return Err(format!("{ENTRY_POINT}: pin_functions are not allowed in {incoming_format}."));
+    }
+    let part_format = matches!(
+        project.format.as_str(),
+        PART_PROJECT_FORMAT
+            | OCCURRENCE_PROJECT_FORMAT
+            | NET_PROJECT_FORMAT
+            | NO_CONNECT_PROJECT_FORMAT
+            | CLASS_PROJECT_FORMAT
+            | BINDING_PROJECT_FORMAT
+            | PARAMETER_PROJECT_FORMAT
+            | GENERATED_NET_PROJECT_FORMAT
+            | DESIGNATOR_LOCK_PROJECT_FORMAT
+            | ASSEMBLY_PROFILE_PROJECT_FORMAT
+            | PART_GROUP_PROJECT_FORMAT
+            | PAIR_PROJECT_FORMAT
+            | PIN_FUNCTION_PROJECT_FORMAT
+            | PIN_FUNCTION_LOCK_PROJECT_FORMAT
+    );
+    let foldered = project.layout_root.is_some();
+    if !part_format
+        && project
+            .footprint_choices
+            .as_ref()
+            .is_some_and(|choices| choices.iter().any(|choice| crate::library::parts::mapping::extended(&choice.mapping, &choice.unconnected_pads)))
+    {
+        return Err(format!("{ENTRY_POINT}: extended package mappings are not allowed in {incoming_format}."));
+    }
+    let (mut registrations, storage_layout) = project.registry()?;
+    if !output_recipes.is_empty() {
+        let board = registrations.as_ref().and_then(|records| records.first()).map(|record| record.id);
+        crate::board::output_recipe::validate_recipes(&output_recipes, board).map_err(|error| format!("{ENTRY_POINT}: {error}"))?;
+        output_recipes.sort_by_key(|recipe| recipe.id);
+    }
+    let board_path = project_board_path(&documents[ENTRY_POINT])?;
+    let registered = (part_format && project.boards.is_some())
+        || matches!(
+            project.format.as_str(),
+            OPTIONAL_BOARD_PROJECT_FORMAT | OPTIONAL_BOARD_FIELDS_PROJECT_FORMAT | SCHEMATIC_PACKAGES_PROJECT_FORMAT | FOLDER_PROJECT_FORMAT
+        );
+    let fields = part_format
+        || matches!(
+            project.format.as_str(),
+            FIELDS_PROJECT_FORMAT | OPTIONAL_BOARD_FIELDS_PROJECT_FORMAT | SCHEMATIC_PACKAGES_PROJECT_FORMAT | FOLDER_PROJECT_FORMAT
+        );
+    let schematic_packages = project.footprint_choices.is_some();
+    if !matches!(
+        project.format.as_str(),
+        PROJECT_FORMAT
+            | PREVIOUS_PROJECT_FORMAT
+            | WATERMARK_PROJECT_FORMAT
+            | OPTIONAL_BOARD_PROJECT_FORMAT
+            | FIELDS_PROJECT_FORMAT
+            | OPTIONAL_BOARD_FIELDS_PROJECT_FORMAT
+            | SCHEMATIC_PACKAGES_PROJECT_FORMAT
+            | FOLDER_PROJECT_FORMAT
+            | PART_PROJECT_FORMAT
+            | OCCURRENCE_PROJECT_FORMAT
+            | NET_PROJECT_FORMAT
+            | NO_CONNECT_PROJECT_FORMAT
+            | CLASS_PROJECT_FORMAT
+            | BINDING_PROJECT_FORMAT
+            | PARAMETER_PROJECT_FORMAT
+            | GENERATED_NET_PROJECT_FORMAT
+            | DESIGNATOR_LOCK_PROJECT_FORMAT
+            | ASSEMBLY_PROFILE_PROJECT_FORMAT
+            | PART_GROUP_PROJECT_FORMAT
+            | PAIR_PROJECT_FORMAT
+            | PIN_FUNCTION_PROJECT_FORMAT
+            | PIN_FUNCTION_LOCK_PROJECT_FORMAT
+    ) || registered != project.boards.is_some()
+    {
+        return Err(format!("{ENTRY_POINT}: unsupported project format or incompatible board registration for {incoming_format}."));
+    }
+    if !occurrences && project.schematic_instances.is_some() {
+        return Err(format!("{ENTRY_POINT}: schematic_instances is not allowed in {incoming_format}."));
+    }
+    if !foldered && !part_format {
+        check_project_field(&incoming_format, "footprint_choices", project.format == SCHEMATIC_PACKAGES_PROJECT_FORMAT, schematic_packages)?;
+    }
+    if project.footprint_choices.as_ref().is_some_and(|choices| choices.is_empty() || choices.len() > MAX_SYMBOLS) {
+        return Err(format!("{ENTRY_POINT}: footprint_choices must contain 1 to {MAX_SYMBOLS} entries in {incoming_format}."));
+    }
+    if schematic_packages && !project.boards.as_ref().is_some_and(|items| items.is_empty()) {
+        return Err(format!("{ENTRY_POINT}: footprint_choices require an empty boards list in {incoming_format}."));
+    }
+    if !part_format && project.components.iter().any(|component| component.part.is_some()) {
+        return Err(format!("{ENTRY_POINT}: pinned part selections are not allowed in {incoming_format}."));
+    }
+    if !fields && project.components.iter().any(|component| component.metadata.is_some()) {
+        return Err(format!("{ENTRY_POINT}: component metadata is not allowed in {incoming_format}."));
+    }
+    let requires_watermark = matches!(
+        project.format.as_str(),
+        WATERMARK_PROJECT_FORMAT
+            | OPTIONAL_BOARD_PROJECT_FORMAT
+            | FIELDS_PROJECT_FORMAT
+            | OPTIONAL_BOARD_FIELDS_PROJECT_FORMAT
+            | SCHEMATIC_PACKAGES_PROJECT_FORMAT
+            | FOLDER_PROJECT_FORMAT
+            | PART_PROJECT_FORMAT
+            | OCCURRENCE_PROJECT_FORMAT
+            | NET_PROJECT_FORMAT
+            | NO_CONNECT_PROJECT_FORMAT
+            | CLASS_PROJECT_FORMAT
+            | BINDING_PROJECT_FORMAT
+            | PARAMETER_PROJECT_FORMAT
+            | GENERATED_NET_PROJECT_FORMAT
+            | DESIGNATOR_LOCK_PROJECT_FORMAT
+            | ASSEMBLY_PROFILE_PROJECT_FORMAT
+            | PART_GROUP_PROJECT_FORMAT
+            | PAIR_PROJECT_FORMAT
+            | PIN_FUNCTION_PROJECT_FORMAT
+            | PIN_FUNCTION_LOCK_PROJECT_FORMAT
+    );
+    check_project_field(&incoming_format, "numeric_id_high_water", requires_watermark, project.numeric_id_high_water.is_some())?;
+    if project.sheets.is_empty()
+        || project.sheets.len() > crate::sheets::MAX_SHEETS
+        || (project.format == PREVIOUS_PROJECT_FORMAT && project.sheets.len() != 1)
+    {
+        return Err(format!("{ENTRY_POINT}: invalid sheet count for {incoming_format}."));
+    }
+    let mut sheet_ids = BTreeSet::from([project.id]);
+    let mut sheet_names = BTreeSet::new();
+    let mut used = BTreeSet::from([ENTRY_POINT.to_owned()]);
+    let instance_records = if occurrences {
+        match (project_instances_path(&documents[ENTRY_POINT])?, project.schematic_instances.clone()) {
+            (Some(path), None) => {
+                let instance: InstancesDocument = parse_versioned(documents, &path)?;
+                let registered = registrations.as_ref().and_then(|records| records.first()).map(|record| record.id);
+                let canonical_header = canonical_instances == Some(instance.format.as_str());
+                if current_format && !canonical_header && instance.net_registry.as_ref().is_some_and(crate::nets::Registry::has_authored_intent) {
+                    return Err(format!("{path}: board-owned authored electrical intent requires {CURRENT_INSTANCES_FORMAT}."));
+                }
+                if (legacy_appearance && !canonical_header)
+                    || (instance.net_registry.as_ref().is_some_and(crate::nets::Registry::has_appearance)
+                        && !(supports_appearance && canonical_header))
+                {
+                    return Err(format!(
+                        "{path}: net wire appearance requires project/68 with instances/12, project/63 with instances/10, or legacy project/52 with instances/9"
+                    ));
+                }
+                let expected = if canonical_header {
+                    compact_part_groups = instance.compact_part_group_memberships.is_some();
+                    instance.format.as_str()
+                } else {
+                    let optional_bindings = (parameter_format || superset_format)
+                        && instance.net_registry.as_ref().is_some_and(crate::nets::Registry::has_class_bindings);
+                    let numbered = supports_part_groups && instance.net_registry.as_ref().is_some_and(crate::nets::Registry::has_generated_numbers);
+                    let pair_instances = pair_format
+                        || ((recipe_format || lock_format || pin_function_format)
+                            && instance.net_registry.as_ref().is_some_and(crate::nets::Registry::has_pairs));
+                    if pair_instances {
+                        // Instances/8 keeps its header for either membership encoding.
+                        compact_part_groups = instance.compact_part_group_memberships.is_some();
+                    } else if optional_part_groups {
+                        // Without pairs, the instance header distinguishes the two encodings.
+                        compact_part_groups = instance.format == COMPACT_PART_GROUP_INSTANCES_FORMAT;
+                    }
+                    if pair_instances {
+                        PAIR_INSTANCES_FORMAT
+                    } else if compact_part_groups {
+                        COMPACT_PART_GROUP_INSTANCES_FORMAT
+                    } else if supports_part_groups && instance.part_group_memberships.is_some() {
+                        PART_GROUP_INSTANCES_FORMAT
+                    } else if generated_net_format || numbered {
+                        GENERATED_NET_INSTANCES_FORMAT
+                    } else if binding_format || optional_bindings {
+                        BINDING_INSTANCES_FORMAT
+                    } else if net_format || (no_connect_format && instance.net_registry.is_some()) {
+                        NET_INSTANCES_FORMAT
+                    } else {
+                        INSTANCES_FORMAT
+                    }
+                };
+                if instance.format != expected || Some(instance.board) != registered {
+                    return Err(format!("{path}: unsupported instances format or foreign board header"));
+                }
+                used.insert(path);
+                Some(
+                    StoredInstances {
+                        circuit_uses: instance.circuit_uses,
+                        sheet_occurrences: instance.sheet_occurrences,
+                        net_registry: instance.net_registry,
+                        part_group_memberships: instance.part_group_memberships,
+                        compact_part_group_memberships: instance.compact_part_group_memberships,
+                    }
+                    .into_records(compact_part_groups)?,
+                )
+            }
+            (None, Some(records)) if !supports_part_groups && records.part_group_memberships.is_some() => {
+                return Err(format!("{ENTRY_POINT}: part_group_memberships is not allowed in {incoming_format}."));
+            }
+            (None, Some(records)) => {
+                if optional_part_groups {
+                    compact_part_groups = records.compact_part_group_memberships.is_some();
+                }
+                Some(records.into_records(compact_part_groups)?)
+            }
+            _ => return Err("Instance records require exactly one schematic or registered-board storage home.".into()),
+        }
+    } else {
+        None
+    };
+    let has_bindings =
+        instance_records.as_ref().and_then(|records| records.net_registry.as_ref()).is_some_and(crate::nets::Registry::has_class_bindings);
+    if !parameter_format && !superset_format {
+        check_project_field(&incoming_format, "net class assignments", binding_format, has_bindings)?;
+    } else if has_bindings && net_classes.is_none() {
+        return Err(format!("{ENTRY_POINT}: net class assignments require a net-class catalog in {incoming_format}."));
+    }
+    let stored_registry = instance_records.as_ref().and_then(|records| records.net_registry.as_ref());
+    if !supports_appearance && stored_registry.is_some_and(crate::nets::Registry::has_appearance) {
+        return Err("Net wire appearance requires project format 68, 63 or legacy format 52.".into());
+    }
+    if !lock_format && !recipe_format && !pin_function_format {
+        check_project_field(&incoming_format, "differential pairs", pair_format, stored_registry.is_some_and(crate::nets::Registry::has_pairs))?;
+    }
+    // The project envelope versions authored net and class intent, including fields nested
+    // inside the project-owned net-classes/1 catalog. Older projects cannot carry them.
+    let net_intent = stored_registry.is_some_and(crate::nets::Registry::has_authored_intent);
+    let class_intent = net_classes.as_ref().is_some_and(crate::net_classes::Catalog::has_authored_intent);
+    if !current_format && (net_intent || class_intent) {
+        return Err(format!("Authored electrical intent requires {CURRENT_PROJECT_FORMAT}."));
+    }
+    let has_numbers = stored_registry.is_some_and(crate::nets::Registry::has_generated_numbers);
+    if !supports_part_groups {
+        check_project_field(&incoming_format, "generated net numbers", generated_net_format, has_numbers)?;
+    }
+    if superset_format
+        && has_numbers
+        && stored_registry.is_some_and(|registry| registry.records.iter().any(|record| record.generated_number.is_none()))
+    {
+        return Err(format!("{ENTRY_POINT}: a numbered net registry must specify generated_number on every record in {incoming_format}."));
+    }
+    if !no_connect_format {
+        check_project_field(&incoming_format, "net_registry", net_format, stored_registry.is_some())?;
+    }
+    let mut layouts = Vec::new();
+    let mut hierarchy_ids = BTreeSet::new();
+    let mut anchors = BTreeSet::new();
+    let mut hierarchy_sheets = Vec::new();
+    let mut parsed_sheets = Vec::with_capacity(project.sheets.len());
+    // Read all interfaces before resolving parent-side endpoint ownership.
+    for reference in &project.sheets {
+        let mut sheet: SheetDocument = parse_versioned(documents, &reference.file)?;
+        let explicit_pins = sheet.format == SHEET_PIN_FORMAT;
+        let current = explicit_pins || sheet.format == CURRENT_SHEET_FORMAT;
+        let has_pin_positions = sheet.labels.as_ref().is_some_and(|labels| labels.iter().any(|label| label.parent_pin.is_some()));
+        if explicit_pins != has_pin_positions {
+            return Err(format!("{}: explicit parent pin positions require sheet format 11, and format 11 requires a position", reference.file));
+        }
+        match (sheet.format.as_str(), sheet.labels.is_some(), sheet.subsheets.is_some(), sheet.net_labels.is_some()) {
+            (SHEET_FORMAT, false, false, false)
+            | (HIERARCHY_FORMAT, true, true, false)
+            | (NAMED_FORMAT, true, true, true)
+            | (FIELDS_SHEET_FORMAT, true, true, true)
+            | (TEXT_LAYOUT_FORMAT, true, true, true)
+            | (MIRROR_SHEET_FORMAT, true, true, true)
+            | (GENERATED_SHEET_FORMAT, true, true, true)
+            | (WIRE_END_SHEET_FORMAT, true, true, true)
+            | (PAGE_SHEET_FORMAT | CURRENT_SHEET_FORMAT | SHEET_PIN_FORMAT, true, true, true) => {}
+            _ => return Err(format!("{}: incompatible sheet format and hierarchy fields", reference.file)),
+        }
+        if !current
+            && !matches!(
+                sheet.format.as_str(),
+                FIELDS_SHEET_FORMAT | TEXT_LAYOUT_FORMAT | MIRROR_SHEET_FORMAT | GENERATED_SHEET_FORMAT | WIRE_END_SHEET_FORMAT | PAGE_SHEET_FORMAT
+            )
+            && sheet.symbols.iter().any(|s| s.field_layout.is_some())
+        {
+            return Err(format!("{}: field appearance requires sheet format 4", reference.file));
+        }
+        if !current
+            && !matches!(sheet.format.as_str(), MIRROR_SHEET_FORMAT | GENERATED_SHEET_FORMAT | WIRE_END_SHEET_FORMAT | PAGE_SHEET_FORMAT)
+            && sheet.symbols.iter().any(|s| s.mirrored.is_some())
+        {
+            return Err(format!("{}: mirrored placements require sheet format 6", reference.file));
+        }
+        if !current
+            && !matches!(
+                sheet.format.as_str(),
+                TEXT_LAYOUT_FORMAT | MIRROR_SHEET_FORMAT | GENERATED_SHEET_FORMAT | WIRE_END_SHEET_FORMAT | PAGE_SHEET_FORMAT
+            )
+            && sheet.net_labels.as_ref().is_some_and(|labels| labels.iter().any(|l| l.text.is_some()))
+        {
+            return Err(format!("{}: net-name appearance requires sheet format 5", reference.file));
+        }
+        if sheet.format == GENERATED_SHEET_FORMAT && sheet.generated_legs.as_ref().is_none_or(|records| records.is_empty()) {
+            return Err(format!("{}: sheet format 7 requires generated contact legs", reference.file));
+        }
+        if !current
+            && !matches!(sheet.format.as_str(), GENERATED_SHEET_FORMAT | WIRE_END_SHEET_FORMAT | PAGE_SHEET_FORMAT)
+            && sheet.generated_legs.is_some()
+        {
+            return Err(format!("{}: generated contact legs require sheet format 7", reference.file));
+        }
+        if let Some(records) = &sheet.generated_legs {
+            if records.is_empty() {
+                return Err(format!("{}: generated contact legs must be nonempty when present", reference.file));
+            }
+            let mut generated_wires = BTreeSet::new();
+            for record in records {
+                if !(1..=MAX_OBJECT_ID).contains(&record.wire) || !generated_wires.insert(record.wire) {
+                    return Err(format!("{}: invalid or duplicate generated contact-leg wire", reference.file));
+                }
+                if record
+                    .bends
+                    .as_ref()
+                    .is_none_or(|bends| bends.len() > crate::wire::MAX_BENDS || bends.iter().any(|point| !crate::wire::valid_point(point)))
+                {
+                    return Err(format!("{}: invalid generated contact-leg bends", reference.file));
+                }
+            }
+        }
+        if sheet.format == WIRE_END_SHEET_FORMAT || ((current || sheet.format == PAGE_SHEET_FORMAT) && sheet.no_connect_ends.is_some()) {
+            let records = sheet.no_connect_ends.as_ref().ok_or("Sheet format 8 requires no-connect wire ends.")?;
+            let unique: BTreeSet<_> = records.iter().copied().collect();
+            let junctions: BTreeSet<_> = sheet.junctions.iter().map(|junction| junction.id).collect();
+            if records.is_empty()
+                || records.len() > crate::no_connect::MAX_MARKERS
+                || unique.len() != records.len()
+                || records.iter().any(|id| !(1..=MAX_OBJECT_ID).contains(id) || !junctions.contains(id))
+            {
+                return Err("Invalid or duplicate no-connect wire-end record.".into());
+            }
+        } else if sheet.no_connect_ends.is_some() {
+            return Err("No-connect wire ends require sheet format 8.".into());
+        }
+        if !current && (sheet.format == PAGE_SHEET_FORMAT) != sheet.page.is_some() {
+            return Err(format!("{}: sheet format 9 and only sheet format 9 requires paper", reference.file));
+        }
+        let mut metadata = crate::sheets::SchematicSheet::empty(reference.id, reference.name.clone());
+        metadata.page =
+            sheet.page.clone().map(crate::sheets::page::Page::try_from).transpose().map_err(|error| format!("{}: {error}", reference.file))?;
+        if let Some(parameters) = sheet.parameters.take() {
+            if metadata.page.is_none() || parameters.is_empty() {
+                return Err(format!("{}: sheet parameters require paper and a nonempty object", reference.file));
+            }
+            crate::parameters::check(&parameters, crate::parameters::Scope::Sheet).map_err(|error| format!("{}: {error}", reference.file))?;
+            metadata.parameters = Arc::new(parameters);
+        }
+        let mut named = sheet.net_labels.take().unwrap_or_default();
+        named.sort_by_key(|label| label.id);
+        metadata.net_labels = Arc::new(named);
+        for label in metadata.net_labels.iter() {
+            validate_id(&mut hierarchy_ids, label.id)?;
+            anchors.insert(WireEndpoint::NetLabel(label.id));
+        }
+        metadata.labels = Arc::new(sheet.labels.take().unwrap_or_default());
+        metadata.subsheets = Arc::new(sheet.subsheets.take().unwrap_or_default());
+        for label in metadata.labels.iter() {
+            validate_id(&mut hierarchy_ids, label.id)?;
+            anchors.insert(WireEndpoint::Label(label.id));
+        }
+        for block in metadata.subsheets.iter() {
+            validate_id(&mut hierarchy_ids, block.id)?;
+        }
+        hierarchy_sheets.push(metadata);
+        parsed_sheets.push(sheet);
+    }
+    let metadata = Project {
+        name: project.name.clone(),
+        id: project.id,
+        numeric_id_high_water: None,
+        sheets: Arc::new(hierarchy_sheets.clone()),
+        sheet_index: 0,
+        components: Arc::default(),
+        pin_functions: Arc::default(),
+        units: Arc::default(),
+        schematic_packages: Arc::default(),
+        board: Arc::default(),
+        named_graph: Arc::default(),
+        board_graphics: Arc::default(),
+        board_fill: Arc::default(),
+        upgraded_from: None,
+        layout: None,
+        circuit_use: None,
+        net_registry: Arc::default(),
+        net_classes: Arc::default(),
+        parameters: Arc::default(),
+        assembly_profiles: Arc::default(),
+        output_recipes: Arc::default(),
+        part_groups: Arc::default(),
+        part_group_memberships: Arc::default(),
+        prefer_compact_part_groups: compact_part_groups,
+    };
+    metadata.validate_hierarchy()?;
+    metadata.validate_net_labels()?;
+    for sheet in metadata.sheets() {
+        let projection = metadata.for_sheet(sheet.target).ok_or("missing sheet")?;
+        anchors.extend(projection.hierarchy_endpoints().map(|(end, _)| end));
+    }
+    let mut combined = Sheet { id: project.sheets[0].id, symbols: Vec::new(), junctions: Some(Vec::new()), wires: Vec::new() };
+    for (reference, mut sheet) in project.sheets.iter().zip(parsed_sheets) {
+        let sheet_path = format!("sheets/{}.json", reference.id);
+        if reference.id.is_nil()
+            || !sheet_ids.insert(reference.id)
+            || reference.file != sheet_path
+            || reference.name.is_empty()
+            || reference.name.trim() != reference.name
+            || reference.name.chars().count() > MAX_NAME
+            || reference.name.chars().any(char::is_control)
+            || !sheet_names.insert(reference.name.to_lowercase())
+        {
+            return Err(format!("{ENTRY_POINT}: invalid or duplicate sheet identity, name or file"));
+        }
+        if sheet.id != reference.id {
+            return Err(format!("{sheet_path}: sheet identity does not match {ENTRY_POINT}"));
+        }
+        let symbols: BTreeSet<_> = sheet.symbols.iter().map(|s| s.id).collect();
+        let junctions: BTreeSet<_> = sheet.junctions.iter().map(|j| j.id).collect();
+        let wires: BTreeSet<_> = sheet.wires.iter().map(|w| w.id).collect();
+        let own = metadata.for_sheet(crate::SheetTarget { project: project.id, sheet: reference.id }).ok_or("missing sheet")?;
+        let interface: BTreeSet<_> = own.hierarchy_endpoints().map(|(end, _)| end).collect();
+        // Validate ownership before global identity/geometry validation. A wire must never
+        // resolve a terminal or junction belonging to another sheet.
+        for wire in &sheet.wires {
+            for endpoint in [&wire.from, &wire.to] {
+                let local = match endpoint {
+                    Endpoint::Pin { symbol, .. } => symbols.contains(symbol),
+                    Endpoint::Junction { junction } => junctions.contains(junction),
+                    Endpoint::NetLabel { net_label } => interface.contains(&WireEndpoint::NetLabel(*net_label)),
+                    Endpoint::Label { label } => interface.contains(&WireEndpoint::Label(*label)),
+                    Endpoint::SheetPin { sheet_pin } => interface.contains(&WireEndpoint::SheetPin(*sheet_pin)),
+                };
+                if !local {
+                    return Err(format!("{sheet_path}: wire endpoint belongs to a missing or different sheet"));
+                }
+            }
+        }
+        used.insert(sheet_path);
+        let generated = sheet.generated_legs.take().unwrap_or_default();
+        layouts.push((reference, symbols, junctions, wires, generated, sheet.no_connect_ends.take().unwrap_or_default()));
+        combined.symbols.extend(sheet.symbols);
+        combined.junctions.get_or_insert_with(Vec::new).extend(sheet.junctions);
+        combined.wires.extend(sheet.wires);
+    }
+    // Older typed board addresses could equal a sheet UUID. Folder migration preserves that
+    // exact compatibility identity and ordinary legacy name rather than inventing a new ID.
+    if foldered
+        && registrations.as_ref().is_some_and(|records| {
+            records.len() == 1
+                && records[0].id_collides(&metadata)
+                && records[0].name == "Board"
+                && metadata.board_target().is_some_and(|target| target.board == records[0].id)
+        })
+    {
+        registrations = None;
+    }
+    let ownership = crate::board::identity::Ownership::decode(registrations.clone(), &metadata)?;
+    let has_board = !matches!(ownership, crate::board::identity::Ownership::Explicit(None));
+    let board: BoardDocument = if has_board {
+        let path = board_path.as_deref().ok_or("missing registered board document path")?;
+        used.insert(path.to_owned());
+        parse_versioned(documents, path)?
+    } else {
+        BoardDocument {
+            format: BOARD_FORMAT.into(),
+            zones: None,
+            rules: None,
+            placement_origin: None,
+            assembly_profiles: None,
+            setup: None,
+            silkscreen: None,
+            assignments: None,
+            outline: None,
+            graphics: None,
+            tracks: None,
+            vias: None,
+            arcs: None,
+            test_points: None,
+            teardrops: None,
+            baseline: None,
+            footprints: vec![],
+        }
+    };
+
+    // Current boards use one record vocabulary. The older headers still require or forbid
+    // particular records, while all versions share the record and geometry validators.
+    let has_island_policy = board.format == CURRENT_BOARD_FORMAT;
+    let supports_test_points = has_island_policy || board.format == MARKED_BOARD_FORMAT;
+    let current = supports_test_points || board.format == UNMARKED_BOARD_FORMAT;
+    let grouped = board.format == GROUP_BOARD_FORMAT;
+    if (!supports_test_points && board.test_points.is_some()) || board.test_points.as_ref().is_some_and(Vec::is_empty) {
+        return Err(format!("board.json: test-point marks require format 43 or {CURRENT_BOARD_FORMAT} and a nonempty array."));
+    }
+    let with_teardrops = board.format == TEARDROP_BOARD_FORMAT;
+    if (!current && !grouped && with_teardrops != board.teardrops.is_some()) || board.teardrops.as_ref().is_some_and(Vec::is_empty) {
+        return Err("board.json: teardrops require board format 37 or 41 and a nonempty array".into());
+    }
+    let arc_and_footprint_lock_format = board.format == ARC_LOCKED_FOOTPRINT_BOARD_FORMAT;
+    let curved = board.format == ARC_BOARD_FORMAT || arc_and_footprint_lock_format;
+    if (!current && !grouped && curved != board.arcs.is_some()) || board.arcs.as_ref().is_some_and(Vec::is_empty) {
+        return Err("board.json: arcs require format 26 or 35 and a nonempty array; format 26 requires arcs, as does format 35.".into());
+    }
+    let footprint_locks = board.format == LOCKED_FOOTPRINT_BOARD_FORMAT || arc_and_footprint_lock_format;
+    if !current && !grouped && !with_teardrops && footprint_locks != board.footprints.iter().any(|footprint| footprint.locked) {
+        return Err("board.json: footprint locks require board format 34 or 35; each requires an authored footprint lock.".into());
+    }
+    let extended_board_format = current || grouped || curved || footprint_locks || with_teardrops;
+    let reported = board.format == REPORT_BOARD_FORMAT;
+    let assigned_vias = board.format == ASSIGNED_VIA_BOARD_FORMAT;
+    let has_assigned_vias = board.vias.as_ref().is_some_and(|vias| vias.iter().any(|via| via.net_assignment.is_some()));
+    if (assigned_vias && !has_assigned_vias) || (!extended_board_format && !reported && !assigned_vias && has_assigned_vias) {
+        return Err(format!(
+            "board.json: explicit via assignments require format 24, 25, 26, 34, 35, 41, 42, 43 or {CURRENT_BOARD_FORMAT}; format 24 requires an assignment."
+        ));
+    }
+    let profiled = board.format == PROFILE_BOARD_FORMAT;
+    let stacked = board.format == STACK_BOARD_FORMAT;
+    if (profiled && board.assembly_profiles.is_none())
+        || (!extended_board_format && !reported && !assigned_vias && !profiled && !stacked && board.assembly_profiles.is_some())
+    {
+        return Err(format!(
+            "board.json: assembly profile adoptions require format 22, 23, 24, 25, 26, 34, 35, 41, 42, 43 or {CURRENT_BOARD_FORMAT}. Format 22 requires at least one profile."
+        ));
+    }
+    if board.assembly_profiles.as_ref().is_some_and(|adoptions| adoptions.is_empty()) {
+        return Err("board.json: an empty assembly_profiles array is not allowed".into());
+    }
+    profile_catalog.validate(board.assembly_profiles.as_deref().unwrap_or_default())?;
+    let originated = board.format == ORIGIN_BOARD_FORMAT;
+    if (originated && board.placement_origin.is_none())
+        || (!extended_board_format && !reported && !assigned_vias && !originated && !profiled && !stacked && board.placement_origin.is_some())
+    {
+        return Err(format!(
+            "board.json: a placement origin requires format 21, 22, 23, 24, 25, 26, 34, 35, 41, 42, 43 or {CURRENT_BOARD_FORMAT}, and format 21 requires a placement origin."
+        ));
+    }
+    if let Some(origin) = &board.placement_origin {
+        origin.validate()?;
+    }
+    let zoned = board.format == ZONE_BOARD_FORMAT;
+    if (zoned && board.zones.is_none())
+        || (!extended_board_format && !reported && !assigned_vias && !zoned && !originated && !profiled && !stacked && board.zones.is_some())
+        || board.zones.as_ref().is_some_and(|zones| zones.is_empty())
+    {
+        return Err(format!(
+            "board.json: zones require format 20, 21, 22, 23, 24, 25, 26, 34, 35, 41, 42, 43 or {CURRENT_BOARD_FORMAT} and a nonempty array; format 20 requires zones."
+        ));
+    }
+    let ruled = board.format == RULES_BOARD_FORMAT;
+    if (ruled && board.rules.is_none())
+        || (!extended_board_format
+            && !reported
+            && !assigned_vias
+            && !ruled
+            && !stacked
+            && !profiled
+            && !originated
+            && !zoned
+            && board.rules.is_some())
+    {
+        return Err("board.json: authored rules require format 19 or later, and format 19 requires rules.".into());
+    }
+    if let Some(rules) = &board.rules {
+        rules.validate()?;
+    }
+    let locked = board.format == LOCKED_COPPER_BOARD_FORMAT;
+    let authored_locks = board.tracks.as_ref().is_some_and(|tracks| tracks.iter().any(|track| track.locked))
+        || board.vias.as_ref().is_some_and(|vias| vias.iter().any(|via| via.locked));
+    if !extended_board_format && !reported && !assigned_vias && !ruled && !stacked && !profiled && !originated && !zoned && locked != authored_locks {
+        return Err("board.json: locked copper requires board format 18, which requires an authored lock.".into());
+    }
+    let locked = locked || ruled || stacked || profiled || originated || zoned || assigned_vias || reported || extended_board_format;
+    let multipad = board.format == MULTIPAD_BOARD_FORMAT;
+    let extended = board.footprints.iter().any(|footprint| {
+        footprint.mapping.as_ref().is_some_and(|mapping| crate::library::parts::mapping::extended(mapping, &footprint.unconnected_pads))
+    }) || board.assignments.as_ref().is_some_and(|assignments| {
+        assignments.iter().any(|assignment| crate::library::parts::mapping::extended(&assignment.mapping, &assignment.unconnected_pads))
+    }) || board
+        .baseline
+        .as_ref()
+        .is_some_and(|baseline| baseline.components.values().any(|component| component.package.as_ref().is_some_and(|package| package.extended())));
+    if !locked && multipad != extended {
+        return Err("board.json: multi-pad/unconnected-pad mappings require board format 17, which requires such a mapping.".into());
+    }
+    let stroked = board.format == STROKED_BOARD_FORMAT;
+    let physical_graphics = board.graphics.as_ref().is_some_and(|data| data.items.iter().any(|item| item.stroke_nm.is_some()));
+    if !locked && !multipad && stroked != physical_graphics {
+        return Err("board.json: physical graphic strokes require format 16, which requires at least one".into());
+    }
+    let sided = board.format == SIDE_BOARD_FORMAT;
+    let references = board.format == REFERENCE_BOARD_FORMAT;
+    let tracked = current
+        || with_teardrops
+        || matches!(
+            board.format.as_str(),
+            TRACK_BOARD_FORMAT
+                | VIA_BOARD_FORMAT
+                | SIDE_BOARD_FORMAT
+                | REFERENCE_BOARD_FORMAT
+                | STROKED_BOARD_FORMAT
+                | MULTIPAD_BOARD_FORMAT
+                | LOCKED_COPPER_BOARD_FORMAT
+                | RULES_BOARD_FORMAT
+                | ASSIGNED_VIA_BOARD_FORMAT
+                | ORIGIN_BOARD_FORMAT
+                | PROFILE_BOARD_FORMAT
+                | STACK_BOARD_FORMAT
+                | REPORT_BOARD_FORMAT
+                | ZONE_BOARD_FORMAT
+                | ARC_BOARD_FORMAT
+                | LOCKED_FOOTPRINT_BOARD_FORMAT
+                | ARC_LOCKED_FOOTPRINT_BOARD_FORMAT
+                | GROUP_BOARD_FORMAT
+        );
+    if board.tracks.as_ref().is_some_and(|items| items.is_empty()) || board.vias.as_ref().is_some_and(|items| items.is_empty()) {
+        return Err("board.json: empty tracks or vias arrays are not allowed".into());
+    }
+    if (board.format == VIA_BOARD_FORMAT && board.vias.is_none())
+        || (board.vias.is_some()
+            && !current
+            && !with_teardrops
+            && !matches!(
+                board.format.as_str(),
+                VIA_BOARD_FORMAT
+                    | SIDE_BOARD_FORMAT
+                    | REFERENCE_BOARD_FORMAT
+                    | STROKED_BOARD_FORMAT
+                    | MULTIPAD_BOARD_FORMAT
+                    | LOCKED_COPPER_BOARD_FORMAT
+                    | RULES_BOARD_FORMAT
+                    | ASSIGNED_VIA_BOARD_FORMAT
+                    | ORIGIN_BOARD_FORMAT
+                    | PROFILE_BOARD_FORMAT
+                    | STACK_BOARD_FORMAT
+                    | REPORT_BOARD_FORMAT
+                    | ZONE_BOARD_FORMAT
+                    | ARC_BOARD_FORMAT
+                    | LOCKED_FOOTPRINT_BOARD_FORMAT
+                    | ARC_LOCKED_FOOTPRINT_BOARD_FORMAT
+                    | GROUP_BOARD_FORMAT
+            ))
+    {
+        return Err("board.json: vias require board format 13 or later, and format 13 requires at least one via".into());
+    }
+    if (board.format == TRACK_BOARD_FORMAT && board.tracks.is_none()) || (!tracked && board.tracks.is_some()) {
+        return Err("board.json: tracks require board format 12 or later, and format 12 requires at least one track".into());
+    }
+    if !locked && !multipad && !references && !stroked && sided != board.footprints.iter().any(|footprint| footprint.bottom) {
+        return Err("board.json: bottom-side footprints require board format 14 or later, and format 14 requires at least one".into());
+    }
+    if !locked
+        && !multipad
+        && !stroked
+        && references != board.footprints.iter().any(|footprint| footprint.reference_offset.is_some() || footprint.reference_text.is_some())
+    {
+        return Err("board.json: footprint reference offsets and print overrides require board format 15, which requires at least one".into());
+    }
+    if !tracked && matches!(board.format.as_str(), BASELINE_BOARD_FORMAT | INTENT_BOARD_FORMAT) != board.baseline.is_some() {
+        return Err("board.json: accepted baselines require board format 10, 11 or 12".into());
+    }
+    if let Some(baseline) = &board.baseline {
+        baseline.validate()?;
+        if baseline.components.values().any(|component| component.package.is_none()) {
+            return Err("board.json: accepted baseline contains an unassigned package".into());
+        }
+        if baseline.project != project.id {
+            return Err("board.json: accepted baseline has a foreign project owner".into());
+        }
+    }
+    // Historical headers distinguish pending intent only for physically eligible parts.
+    if !tracked {
+        let eligible: BTreeSet<_> = project
+            .components
+            .iter()
+            .filter(|component| !component.metadata.as_ref().is_some_and(|metadata| metadata.attributes.exclude_from_board))
+            .map(|component| component.id)
+            .collect();
+        let pending_intent = board.baseline.as_ref().is_some_and(|baseline| {
+            board.assignments.iter().flatten().any(|assignment| eligible.contains(&assignment.component) && !baseline.validate_assignment(assignment))
+        });
+        if (board.format == INTENT_BOARD_FORMAT) != pending_intent {
+            return Err("board.json: pending desired packages require board format 11".into());
+        }
+    }
+    if board.format != ROTATED_BOARD_FORMAT
+        && board.format != PHYSICAL_BOARD_FORMAT
+        && board.format != SILKSCREEN_BOARD_FORMAT
+        && board.format != ASSIGNED_BOARD_FORMAT
+        && board.format != OUTLINE_BOARD_FORMAT
+        && board.format != DRAWING_BOARD_FORMAT
+        && board.format != BASELINE_BOARD_FORMAT
+        && board.format != INTENT_BOARD_FORMAT
+        && !tracked
+        && board.footprints.iter().any(|f| f.rotation != 0)
+    {
+        return Err("board.json: footprint rotation requires board format 4".to_owned());
+    }
+    if board.format != PHYSICAL_BOARD_FORMAT
+        && board.format != SILKSCREEN_BOARD_FORMAT
+        && board.format != ASSIGNED_BOARD_FORMAT
+        && board.format != OUTLINE_BOARD_FORMAT
+        && board.format != DRAWING_BOARD_FORMAT
+        && board.format != BASELINE_BOARD_FORMAT
+        && board.format != INTENT_BOARD_FORMAT
+        && !tracked
+        && board.footprints.iter().any(|f| f.library.is_some())
+    {
+        return Err("board.json: pinned physical footprints require board format 5".into());
+    }
+    if !matches!(
+        board.format.as_str(),
+        ASSIGNED_BOARD_FORMAT
+            | OUTLINE_BOARD_FORMAT
+            | DRAWING_BOARD_FORMAT
+            | BASELINE_BOARD_FORMAT
+            | INTENT_BOARD_FORMAT
+            | TRACK_BOARD_FORMAT
+            | VIA_BOARD_FORMAT
+            | SIDE_BOARD_FORMAT
+            | REFERENCE_BOARD_FORMAT
+            | STROKED_BOARD_FORMAT
+            | MULTIPAD_BOARD_FORMAT
+            | LOCKED_COPPER_BOARD_FORMAT
+            | RULES_BOARD_FORMAT
+            | ASSIGNED_VIA_BOARD_FORMAT
+            | ORIGIN_BOARD_FORMAT
+            | PROFILE_BOARD_FORMAT
+            | STACK_BOARD_FORMAT
+            | REPORT_BOARD_FORMAT
+            | ZONE_BOARD_FORMAT
+            | ARC_BOARD_FORMAT
+            | LOCKED_FOOTPRINT_BOARD_FORMAT
+            | ARC_LOCKED_FOOTPRINT_BOARD_FORMAT
+            | GROUP_BOARD_FORMAT
+    ) && !current
+        && !with_teardrops
+        && (board.format == SILKSCREEN_BOARD_FORMAT) != board.silkscreen.is_some()
+    {
+        return Err("board.json: explicit silkscreen settings require board format 6".into());
+    }
+    if (board.format == ASSIGNED_BOARD_FORMAT && board.assignments.is_none())
+        || (!current
+            && !matches!(
+                board.format.as_str(),
+                ASSIGNED_BOARD_FORMAT
+                    | OUTLINE_BOARD_FORMAT
+                    | DRAWING_BOARD_FORMAT
+                    | BASELINE_BOARD_FORMAT
+                    | INTENT_BOARD_FORMAT
+                    | TRACK_BOARD_FORMAT
+                    | VIA_BOARD_FORMAT
+                    | SIDE_BOARD_FORMAT
+                    | REFERENCE_BOARD_FORMAT
+                    | STROKED_BOARD_FORMAT
+                    | MULTIPAD_BOARD_FORMAT
+                    | LOCKED_COPPER_BOARD_FORMAT
+                    | RULES_BOARD_FORMAT
+                    | ASSIGNED_VIA_BOARD_FORMAT
+                    | ORIGIN_BOARD_FORMAT
+                    | PROFILE_BOARD_FORMAT
+                    | STACK_BOARD_FORMAT
+                    | REPORT_BOARD_FORMAT
+                    | ZONE_BOARD_FORMAT
+                    | ARC_BOARD_FORMAT
+                    | LOCKED_FOOTPRINT_BOARD_FORMAT
+                    | ARC_LOCKED_FOOTPRINT_BOARD_FORMAT
+                    | GROUP_BOARD_FORMAT
+            )
+            && !with_teardrops
+            && board.assignments.is_some())
+        || board.assignments.as_ref().is_some_and(|a| a.is_empty() || a.len() > MAX_SYMBOLS)
+    {
+        return Err("board.json: nonempty assignments require board format 7".into());
+    }
+    if !tracked
+        && !matches!(board.format.as_str(), BASELINE_BOARD_FORMAT | INTENT_BOARD_FORMAT)
+        && (board.format == OUTLINE_BOARD_FORMAT) != board.outline.is_some()
+    {
+        return Err("board.json: an outline requires board format 8".into());
+    }
+    if !tracked
+        && !matches!(board.format.as_str(), BASELINE_BOARD_FORMAT | INTENT_BOARD_FORMAT)
+        && (board.format == DRAWING_BOARD_FORMAT) != board.graphics.is_some()
+    {
+        return Err("board.json: layer graphics require board format 9".into());
+    }
+    if !grouped && let Some(raw) = &board.setup {
+        let value: serde_json::Value = serde_json::from_str(raw.get()).map_err(|error| format!("board.json: {error}"))?;
+        if let Some(groups) = value["stackup"].get("layer_groups") {
+            if !current {
+                return Err("board.json: the layer_groups field requires board format 41.".into());
+            }
+            if groups.as_array().is_some_and(Vec::is_empty) {
+                return Err("board.json: layer_groups must be omitted when empty.".into());
+            }
+        }
+    }
+    let setup = match (board.format.as_str(), board.setup) {
+        (CURRENT_BOARD_FORMAT | MARKED_BOARD_FORMAT | UNMARKED_BOARD_FORMAT | GROUP_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (CURRENT_BOARD_FORMAT | MARKED_BOARD_FORMAT | UNMARKED_BOARD_FORMAT, None) => None,
+        (
+            ARC_BOARD_FORMAT
+            | LOCKED_FOOTPRINT_BOARD_FORMAT
+            | ARC_LOCKED_FOOTPRINT_BOARD_FORMAT
+            | TEARDROP_BOARD_FORMAT
+            | REPORT_BOARD_FORMAT
+            | ASSIGNED_VIA_BOARD_FORMAT
+            | STACK_BOARD_FORMAT
+            | PROFILE_BOARD_FORMAT
+            | ORIGIN_BOARD_FORMAT
+            | ZONE_BOARD_FORMAT
+            | RULES_BOARD_FORMAT,
+            Some(value),
+        ) => Some(decode_setup(&value, false)?),
+        (
+            ARC_BOARD_FORMAT
+            | LOCKED_FOOTPRINT_BOARD_FORMAT
+            | ARC_LOCKED_FOOTPRINT_BOARD_FORMAT
+            | ASSIGNED_VIA_BOARD_FORMAT
+            | PROFILE_BOARD_FORMAT
+            | ORIGIN_BOARD_FORMAT
+            | ZONE_BOARD_FORMAT
+            | RULES_BOARD_FORMAT,
+            None,
+        ) => None,
+        (LOCKED_COPPER_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (LOCKED_COPPER_BOARD_FORMAT, None) => None,
+        (STROKED_BOARD_FORMAT, None) => None,
+        (MULTIPAD_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (MULTIPAD_BOARD_FORMAT, None) => None,
+        (STROKED_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (REFERENCE_BOARD_FORMAT, None) => None,
+        (REFERENCE_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (SIDE_BOARD_FORMAT, None) => None,
+        (SIDE_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (VIA_BOARD_FORMAT, None) => None,
+        (VIA_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (TRACK_BOARD_FORMAT, None) => None,
+        (TRACK_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (INTENT_BOARD_FORMAT, None) => None,
+        (INTENT_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (BASELINE_BOARD_FORMAT, None) => None,
+        (BASELINE_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (DRAWING_BOARD_FORMAT, None) => None,
+        (DRAWING_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (OUTLINE_BOARD_FORMAT, None) => None,
+        (OUTLINE_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (ASSIGNED_BOARD_FORMAT, None) => None,
+        (ASSIGNED_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (SILKSCREEN_BOARD_FORMAT, None) => None,
+        (SILKSCREEN_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (PHYSICAL_BOARD_FORMAT, None) => None,
+        (PHYSICAL_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (ROTATED_BOARD_FORMAT, None) => None,
+        (ROTATED_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        (BOARD_FORMAT, None) => None,
+        (CONFIGURED_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, true)?),
+        (MATERIAL_BOARD_FORMAT, Some(value)) => Some(decode_setup(&value, false)?),
+        _ => return Err(format!("board.json: unsupported board format or incompatible setup: {}", board.format)),
+    };
+    let has_groups = setup.as_ref().is_some_and(crate::board::setup::BoardSetup::requires_group_format);
+    if !current && grouped != has_groups {
+        return Err("board.json: named layer groups require board format 41, which requires at least one group.".into());
+    }
+    let material_reports = setup.as_ref().is_some_and(crate::board::setup::BoardSetup::requires_report_format);
+    if (reported && !material_reports) || (!extended_board_format && !reported && material_reports) {
+        return Err(format!(
+            "board.json: thermal conductivity, thermal expansion, dielectric strength and tracking reports require board format 25, 26, 34, 35, 41, 42, 43 or {CURRENT_BOARD_FORMAT}; format 25 requires at least one of them."
+        ));
+    }
+    let stack_fields = setup.as_ref().is_some_and(crate::board::setup::BoardSetup::requires_stack_format);
+    if (stacked && !stack_fields) || (!extended_board_format && !reported && !assigned_vias && !stacked && stack_fields) {
+        return Err(format!(
+            "board.json: copper roles, base copper, copper thickness qualifiers and finished board thickness require board format 23, 24, 25, 26, 34, 35, 41, 42, 43 or {CURRENT_BOARD_FORMAT}; format 23 requires at least one of them."
+        ));
+    }
+    let mut definitions = Vec::new();
+    let mut symbol_copies = BTreeMap::new();
+    for component in &project.components {
+        let path = format!("library/symbols/{}/{}.r{}.json", component.library, component.definition, component.definition_revision);
+        if !is_document_path(&path) {
+            return Err(format!("{ENTRY_POINT}: component {} has an invalid definition identity", component.id));
+        }
+        if used.insert(path.clone()) {
+            let value: serde_json::Value = parse(documents, &path)?;
+            refuse_newer_format(&path, value["format"].as_str().unwrap_or_default(), crate::library::SYMBOL_FORMAT_V8)?;
+            let definition = crate::library::read_saved_copy(value.clone()).map_err(|error| format!("{path}: {error}"))?;
+            if definition.library != component.library
+                || definition.id != component.definition
+                || definition.revision() != component.definition_revision
+            {
+                return Err(format!("{path}: saved symbol identity does not match its file name"));
+            }
+            if !pin_function_format && definition.format_version >= 5 {
+                return Err(format!("{path}: alternate-capable symbol definitions are not allowed in {incoming_format}."));
+            }
+            symbol_copies.insert((definition.library.clone(), definition.id.clone(), definition.revision()), definition);
+            definitions.push(value);
+        }
+    }
+    let mut footprint_definitions = BTreeMap::new();
+    for key in board
+        .footprints
+        .iter()
+        .filter_map(Footprint::key)
+        .chain(board.assignments.iter().flatten().map(crate::board::assignment::Assignment::key))
+        .chain(project.footprint_choices.iter().flatten().map(crate::board::assignment::Assignment::key))
+        .chain(board.baseline.iter().flat_map(crate::board::update::Baseline::package_keys))
+    {
+        {
+            let (library, id, revision) = &key;
+            let path = format!("library/footprints/{library}/{id}.r{revision}.json");
+            if !is_document_path(&path) {
+                return Err(format!("board.json: invalid footprint identity {id}"));
+            }
+            if used.insert(path.clone()) {
+                let bytes = documents.get(&path).ok_or_else(|| format!("{path}: missing pinned footprint"))?;
+                let definition = crate::board::definition::read_saved(bytes).or_else(|error| {
+                    refuse_newer_tag(&path, bytes, crate::board::definition::CURRENT_FORMAT)?;
+                    Err(format!("{path}: {error}"))
+                })?;
+                if definition.key() != key {
+                    return Err(format!("{path}: footprint identity does not match its file name"));
+                }
+                footprint_definitions.insert(key, definition);
+            }
+        }
+    }
+    let mut reader = crate::part_instances::storage::Reader::default();
+    let mut selections = BTreeMap::new();
+    let mut no_connects = BTreeMap::new();
+    let mut pin_functions = BTreeMap::new();
+    let mut function_count = 0;
+    let mut designator_locks = BTreeSet::new();
+    let mut marker_count = layouts.iter().map(|(_, _, _, _, _, ends)| ends.len()).sum::<usize>();
+    for component in &mut project.components {
+        if let Some(records) = component.pin_functions.take() {
+            function_count += records.len();
+            if records.is_empty() || function_count > crate::pin_functions::MAX_CHOICES {
+                return Err("Invalid alternate pin function record count.".into());
+            }
+            pin_functions.insert(component.id, records);
+        }
+        if component.designator_locked.take() == Some(true) {
+            designator_locks.insert(component.id);
+        }
+        if let Some(records) = component.no_connects.take() {
+            let intents = crate::no_connect::read_intents(records)?;
+            marker_count += intents.len();
+            no_connects.insert(component.id, intents);
+        }
+        if let Some(record) = component.part.take() {
+            let symbol = symbol_copies
+                .get(&(component.library.to_string(), component.definition.to_string(), component.definition_revision))
+                .cloned()
+                .ok_or("Part has no pinned symbol.")?;
+            selections.insert(component.id, reader.selection(record, symbol, documents, &mut used)?);
+        }
+    }
+    if (!class_format && !parameter_format && !superset_format && no_connect_format != (marker_count != 0))
+        || marker_count > crate::no_connect::MAX_MARKERS
+    {
+        return Err("Project format 19 requires nonempty bounded no-connect intent.".into());
+    }
+    if let Some(path) = documents.keys().find(|path| !used.contains(*path)) {
+        return Err(format!("{path}: unexpected or unused project document"));
+    }
+    let previous_format = project.format == PREVIOUS_PROJECT_FORMAT;
+    let numeric_id_high_water = project.numeric_id_high_water;
+    let footprint_choices = project.footprint_choices;
+    let document = Document {
+        format: if registrations.is_some() { super::OPTIONAL_BOARD_FORMAT } else { super::FORMAT }.to_owned(),
+        boards: registrations.clone(),
+        id: project.id,
+        name: project.name,
+        numeric_id_high_water: if registrations.is_some() { numeric_id_high_water } else { None },
+        symbol_definitions: definitions,
+        components: project.components,
+        sheet: combined,
+        board: has_board.then_some(BoardRecords { baseline: board.baseline, footprints: board.footprints }),
+    };
+    let mut project = validate_with_hierarchy(document, None, footprint_definitions, &anchors, &hierarchy_ids)
+        .map_err(|error| format!("{ENTRY_POINT}, sheets, board.json: {error}"))?;
+    let project_data = Arc::make_mut(&mut project);
+    if schematic_packages || project_data.board_target().is_none() {
+        Arc::make_mut(&mut project_data.schematic_packages).definitions = std::mem::take(&mut Arc::make_mut(&mut project_data.board).definitions);
+    }
+    project_data.numeric_id_high_water = numeric_id_high_water;
+    project_data.layout = storage_layout;
+    project_data.prefer_compact_part_groups = compact_part_groups;
+    let sheets = layouts
+        .into_iter()
+        .map(|(reference, symbols, junctions, wires, generated, ends)| {
+            let generated_legs = generated
+                .into_iter()
+                .filter_map(|record| {
+                    let GeneratedLegRecord { wire: wire_id, end, other, bends } = record;
+                    let bends = bends?;
+                    let wire = project_data.wires.iter().find(|wire| wire.ordinal() == wire_id)?;
+                    if !wires.contains(&wire_id) || wire.bends() != Some(bends.as_slice()) {
+                        return None;
+                    }
+                    let [from, to] = wire.endpoints();
+                    // Legs are drawn with the fixed contact first; any other order no longer
+                    // describes the recorded route and is treated as authored.
+                    if other != Endpoint::from(from) || end != Endpoint::from(to) {
+                        return None;
+                    }
+                    Some(crate::wire::GeneratedLeg { wire: wire_id, end: to, other: from, bends: Some(bends) })
+                })
+                .collect::<Vec<_>>();
+            Ok(crate::sheets::SchematicSheet {
+                sheet_id: reference.id,
+                occurrence_id: None,
+                sheet_name: if previous_format && reference.name == "Schematic" { "Main".into() } else { reference.name.clone() },
+                symbols: Arc::new(project_data.symbols.iter().filter(|s| symbols.contains(&s.ordinal)).cloned().collect()),
+                wires: Arc::new(project_data.wires.iter().filter(|w| wires.contains(&w.ordinal)).cloned().collect()),
+                junctions: Arc::new(project_data.junctions.iter().filter(|(id, _)| junctions.contains(id)).map(|(&id, &at)| (id, at)).collect()),
+                net_labels: hierarchy_sheets.iter().find(|s| s.sheet_id == reference.id).ok_or("missing named label sheet")?.net_labels.clone(),
+                labels: hierarchy_sheets.iter().find(|s| s.sheet_id == reference.id).ok_or("missing hierarchy sheet")?.labels.clone(),
+                subsheets: hierarchy_sheets.iter().find(|s| s.sheet_id == reference.id).ok_or("missing hierarchy sheet")?.subsheets.clone(),
+                connectivity: Arc::default(),
+                generated_legs: Arc::new(generated_legs),
+                no_connect_ends: Arc::new(ends.into_iter().collect()),
+                page: hierarchy_sheets.iter().find(|s| s.sheet_id == reference.id).ok_or("missing hierarchy sheet")?.page,
+                parameters: hierarchy_sheets.iter().find(|s| s.sheet_id == reference.id).ok_or("missing hierarchy sheet")?.parameters.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    project_data.sheets = Arc::new(sheets);
+    for (id, records) in pin_functions {
+        let part = project_data.components.get(&id).ok_or("Missing alternate pin function owner.")?;
+        let choices = crate::pin_functions::read_choices(records, part)?;
+        Arc::make_mut(&mut project_data.pin_functions).replace(id, choices)?;
+    }
+    for id in designator_locks {
+        let part = Arc::make_mut(&mut project_data.components).get_mut(&id).ok_or("Missing designator-locked part instance.")?;
+        part.designator_locked = true;
+    }
+    for (id, intents) in no_connects {
+        let part = Arc::make_mut(&mut project_data.components).get_mut(&id).ok_or("Missing no-connect part.")?;
+        part.no_connects = intents;
+    }
+    for (id, selection) in selections {
+        let component = Arc::make_mut(&mut project_data.components).get_mut(&id).ok_or("Missing part instance.")?;
+        component.part = Some(selection);
+    }
+    if let Some(baseline) = &project_data.board.baseline {
+        if !project_data.boards().any(|board| board.target.board == baseline.board) {
+            return Err("board.json: accepted baseline has a foreign board owner".into());
+        }
+        baseline.validate_assets(project_data)?;
+    }
+    Arc::make_mut(&mut project_data.board).setup = setup;
+    Arc::make_mut(&mut project_data.board).silkscreen = board.silkscreen;
+    Arc::make_mut(&mut project_data.board).rules = board.rules;
+    Arc::make_mut(&mut project_data.board).placement_origin = board.placement_origin;
+    Arc::make_mut(&mut project_data.board).assembly_profiles = board.assembly_profiles.unwrap_or_default();
+    Arc::make_mut(&mut project_data.board).outline = board.outline;
+    for assignment in board.assignments.into_iter().flatten() {
+        if !assignment.valid(project_data) || project_data.board.assignments.contains_key(&assignment.component) {
+            return Err("board.json: duplicate, unresolved or incompatible footprint assignment".into());
+        }
+        Arc::make_mut(&mut project_data.board).assignments.insert(assignment.component, assignment);
+    }
+    for assignment in footprint_choices.into_iter().flatten() {
+        if !assignment.valid(project_data) || project_data.schematic_packages.assignments.contains_key(&assignment.component) {
+            return Err("project.json: duplicate, unresolved or incompatible footprint choice".into());
+        }
+        Arc::make_mut(&mut project_data.schematic_packages).assignments.insert(assignment.component, assignment);
+    }
+    if let Some(mut graphics) = board.graphics {
+        graphics.validate(project_data).map_err(|error| format!("board.json: {error}"))?;
+        Arc::make_mut(&mut project_data.board).drawings = Some(graphics);
+    }
+    if tracked {
+        let mut tracks = board.tracks.unwrap_or_default();
+        let mut vias = board.vias.unwrap_or_default();
+        crate::board::track::validate(project_data, &mut tracks, &mut vias).map_err(|error| format!("board.json: {error}"))?;
+        let routed = Arc::make_mut(&mut project_data.board);
+        routed.tracks = tracks;
+        routed.vias = vias;
+    }
+    let mut arcs = board.arcs.unwrap_or_default();
+    crate::board::arc::validate(project_data, &arcs).map_err(|error| format!("board.json: {error}"))?;
+    arcs.sort_by_key(|arc| arc.id);
+    Arc::make_mut(&mut project_data.board).arcs = arcs;
+    let mut teardrops = board.teardrops.unwrap_or_default();
+    teardrops.sort_by_key(|record| record.id);
+    Arc::make_mut(&mut project_data.board).teardrops = teardrops;
+    crate::board::teardrop::validate(project_data).map_err(|error| format!("board.json: {error}"))?;
+    if let Some(records) = board.test_points {
+        Arc::make_mut(&mut project_data.board).install_test_points(records).map_err(|error| format!("board.json: {error}"))?;
+    }
+    crate::part_instances::storage::validate_project(project_data)?;
+    if let Some(catalog) = net_classes {
+        project_data.net_classes = Arc::new(catalog);
+    }
+    if let Some(catalog) = part_groups {
+        project_data.part_groups = Arc::new(catalog);
+    }
+    project_data.parameters = Arc::new(project_parameters);
+    project_data.assembly_profiles = Arc::new(profile_catalog);
+    project_data.output_recipes = Arc::new(output_recipes);
+    if let Some(records) = instance_records {
+        project_data.install_sheet_instances(records)?;
+    }
+    if class_intent {
+        for class in &project_data.net_classes.definitions {
+            class
+                .authored_intent
+                .validate_reference(None, |id| project_data.net_registry.records.binary_search_by_key(&id, |record| record.id).is_ok())?;
+            class.authored_intent.validate_split_baselines(None, &project_data.net_registry.records)?;
+        }
+    }
+    let mut zones = board.zones.unwrap_or_default().iter().map(|zone| decode_zone(zone, has_island_policy)).collect::<Result<Vec<_>, _>>()?;
+    zones.sort_by_key(|zone| zone.id);
+    Arc::make_mut(&mut project_data.board).zones = zones;
+    crate::board::zones::validate(project_data).map_err(|e| format!("board.json: {e}"))?;
+    validate_watermark(&project)?;
+    Ok(project)
+}
+
+/// Check the stored field's presence before decoding the shared command/model record,
+/// whose default intentionally accepts omitted options from older boards and commands.
+fn decode_zone(raw: &serde_json::value::RawValue, has_island_policy: bool) -> Result<crate::board::zones::Zone, String> {
+    #[derive(Deserialize)]
+    struct ZonePolicy {
+        options: Policy,
+    }
+    #[derive(Deserialize)]
+    struct Policy {
+        #[serde(default, deserialize_with = "present")]
+        remove_unconnected_islands: Option<bool>,
+    }
+    let policy: ZonePolicy = serde_json::from_str(raw.get()).map_err(|error| format!("board.json: {error}"))?;
+    if has_island_policy != policy.options.remove_unconnected_islands.is_some() {
+        return Err(format!(
+            "board.json: remove_unconnected_islands is required in {CURRENT_BOARD_FORMAT} zone options and forbidden in earlier formats"
+        ));
+    }
+    serde_json::from_str(raw.get()).map_err(|error| format!("board.json: {error}"))
+}
+
+/// Version 2 retains its original field vocabulary; migration preserves labels and dimensions
+/// without inferring material definitions or construction. Version 3 uses the extended model.
+fn decode_setup(raw: &serde_json::value::RawValue, legacy: bool) -> Result<crate::board::setup::BoardSetup, String> {
+    if legacy {
+        let value: serde_json::Value = serde_json::from_str(raw.get()).map_err(|error| format!("board.json: {error}"))?;
+        legacy_fields(&value, &["layers", "stackup"])?;
+        legacy_fields(&value["stackup"], &["id", "strata"])?;
+        if let Some(layers) = value["layers"].as_array() {
+            for layer in layers {
+                legacy_fields(layer, &["id", "name", "purpose", "side"])?;
+            }
+        }
+        if let Some(strata) = value["stackup"]["strata"].as_array() {
+            for stratum in strata {
+                let fields = if stratum["kind"] == "copper" {
+                    &["kind", "layer", "thickness_nm"][..]
+                } else {
+                    &["kind", "id", "material", "thickness_nm"][..]
+                };
+                legacy_fields(stratum, fields)?;
+            }
+        }
+    }
+    // Decode the original JSON into typed records so duplicate keys cannot be lost in Value.
+    serde_json::from_str(raw.get()).map_err(|error| format!("board.json: {error}"))
+}
+
+/// Do not accept a newer field under an older version, even if it is empty or null.
+fn legacy_fields(value: &serde_json::Value, allowed: &[&str]) -> Result<(), String> {
+    let object = value.as_object().ok_or("board.json: version 2 setup records must be objects")?;
+    if let Some(field) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("board.json: field {field} is not supported by version 2"));
+    }
+    Ok(())
+}
+
+/// Reject unsafe names, excess entries and oversized input before parsing any JSON.
+pub(super) fn check_documents(documents: &Documents) -> Result<(), String> {
+    if documents.len() > MAX_DOCUMENTS || documents.values().map(Vec::len).sum::<usize>() > MAX_DOCUMENTS_BYTES {
+        return Err("project exceeds the document count or total size limit".to_owned());
+    }
+    for (path, bytes) in documents {
+        if !is_document_path(path) {
+            return Err(format!("{path}: unexpected project path"));
+        }
+        if bytes.len() > MAX_DOCUMENT_BYTES {
+            return Err(format!("{path}: document exceeds its size limit"));
+        }
+    }
+    Ok(())
+}
+
+/// Report required or forbidden fields using the incoming envelope, not its layout alias.
+fn check_project_field(format: &str, field: &str, required: bool, present: bool) -> Result<(), String> {
+    match (required, present) {
+        (true, false) => Err(format!("{ENTRY_POINT}: {format} requires {field}.")),
+        (false, true) => Err(format!("{ENTRY_POINT}: {field} not allowed in {format}.")),
+        _ => Ok(()),
+    }
+}
+
+/// Parse a required document and keep its filename in syntax and schema errors.
+fn parse<T: serde::de::DeserializeOwned>(documents: &Documents, path: &str) -> Result<T, String> {
+    let bytes = documents.get(path).ok_or_else(|| format!("{path}: missing project document"))?;
+    serde_json::from_slice(bytes).map_err(|error| format!("{path}: {error}"))
+}
+
+/// A project document whose format tag names the release that wrote it.
+trait Versioned {
+    /// The newest format of this document's family that this build reads.
+    const NEWEST: &'static str;
+    /// The stored format tag.
+    fn format(&self) -> &str;
+}
+
+impl Versioned for ProjectDocument {
+    const NEWEST: &'static str = CURRENT_PROJECT_FORMAT;
+    fn format(&self) -> &str {
+        &self.format
+    }
+}
+
+impl Versioned for InstancesDocument {
+    const NEWEST: &'static str = CURRENT_INSTANCES_FORMAT;
+    fn format(&self) -> &str {
+        &self.format
+    }
+}
+
+impl Versioned for SheetDocument {
+    const NEWEST: &'static str = SHEET_PIN_FORMAT;
+    fn format(&self) -> &str {
+        &self.format
+    }
+}
+
+impl Versioned for BoardDocument {
+    const NEWEST: &'static str = CURRENT_BOARD_FORMAT;
+    fn format(&self) -> &str {
+        &self.format
+    }
+}
+
+/// Parse a required versioned document, refusing one from a newer release before any field check.
+fn parse_versioned<T: serde::de::DeserializeOwned + Versioned>(documents: &Documents, path: &str) -> Result<T, String> {
+    let bytes = documents.get(path).ok_or_else(|| format!("{path}: missing project document"))?;
+    read_versioned(path, bytes)
+}
+
+/// Parse versioned bytes. A newer format is refused first, so neither a later release's
+/// fields nor its rules are reported in its place. When the typed parse fails, only the tag is
+/// read again; a document that is not newer keeps its own parse error.
+fn read_versioned<T: serde::de::DeserializeOwned + Versioned>(path: &str, bytes: &[u8]) -> Result<T, String> {
+    match serde_json::from_slice::<T>(bytes) {
+        Ok(document) => refuse_newer_format(path, document.format(), T::NEWEST).map(|()| document),
+        Err(error) => {
+            refuse_newer_tag(path, bytes, T::NEWEST)?;
+            Err(format!("{path}: {error}"))
+        }
+    }
+}
+
+/// Read only the format tag of a document that failed its full parse, refusing it when newer.
+/// Unreadable JSON or a missing tag is left to the caller's own error.
+fn refuse_newer_tag(path: &str, bytes: &[u8], newest: &str) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Tag {
+        format: String,
+    }
+    match serde_json::from_slice::<Tag>(bytes) {
+        Ok(tag) => refuse_newer_format(path, &tag.format, newest),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Refuse a format tag of the same family as `newest` with a higher number, naming both.
+/// Older, retired, foreign or malformed tags pass, so the caller's own checks report them.
+pub(super) fn refuse_newer_format(path: &str, format: &str, newest: &str) -> Result<(), String> {
+    /// Split `family/number`, or `None` when the tag has no numeric version.
+    fn split(tag: &str) -> Option<(&str, u64)> {
+        let (family, number) = tag.split_once('/')?;
+        Some((family, number.parse().ok()?))
+    }
+    match (split(format), split(newest)) {
+        (Some((family, found)), Some((known, readable))) if family == known && found > readable => {
+            Err(format!("{path}: saved by a newer PCBCraft in format {format}; this version reads formats up to {newest}."))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Encode the folder's complete logical contents; filesystem publication is a separate operation.
+pub fn encode_documents(project: Arc<Project>) -> Result<Documents, String> {
+    let mut encoder = DocumentsEncoder::new(project);
+    loop {
+        if let Some(documents) = encoder.step(256)? {
+            return Ok(documents);
+        }
+    }
+}
+
+/// Build historical test input from a current encoding and the requested legacy header.
+/// Only fields that the source snapshot has not adopted are removed. Tests that supply
+/// a mismatched feature/header combination still exercise the real reader's refusals.
+#[cfg(test)]
+pub(crate) fn historical_documents(project: Arc<Project>, format: &str) -> Documents {
+    let mut documents = encode_documents(project.clone()).unwrap();
+    let mut entry: serde_json::Value = serde_json::from_slice(&documents[ENTRY_POINT]).unwrap();
+    entry["format"] = serde_json::json!(format);
+    if !project.has_sheet_occurrences() {
+        if let Some(instances) = project_instances_path(&documents[ENTRY_POINT]).unwrap() {
+            documents.remove(&instances).unwrap();
+        }
+        entry.as_object_mut().unwrap().remove("schematic_instances");
+    }
+    if project.numeric_id_high_water.is_none() {
+        entry.as_object_mut().unwrap().remove("numeric_id_high_water");
+    }
+    if project.layout.is_none() {
+        if let Some(path) = project_board_path(&documents[ENTRY_POINT]).unwrap() {
+            let board = documents.remove(&path).unwrap();
+            documents.insert("board.json".into(), board);
+        }
+        entry.as_object_mut().unwrap().remove("layout_root");
+        if let Some(registrations) = project.board.ownership.records() {
+            entry["boards"] = serde_json::json!(registrations);
+        } else {
+            entry.as_object_mut().unwrap().remove("boards");
+        }
+    }
+    documents.insert(ENTRY_POINT.into(), serde_json::to_vec(&entry).unwrap());
+    documents
+}
+
+/// The last list written into an instance home, which decides its closing bytes.
+#[derive(Clone, Copy)]
+enum InstanceTail {
+    Occurrences,
+    Registry,
+    Memberships,
+    CompactMemberships,
+}
+
+/// Incremental split-document writer. Each step bounds work by editable records so browser
+/// downloads can yield between frames, without constructing a legacy monolithic document.
+pub struct DocumentsEncoder {
+    project: Arc<Project>,
+    documents: Documents,
+    bytes: Vec<u8>,
+    phase: u8,
+    sheet_cursor: usize,
+    cursor: u64,
+    first: bool,
+    definitions: BTreeMap<(String, String, u32), Arc<crate::schematic::SymbolDefinition>>,
+    footprint_definitions: BTreeMap<crate::board::definition::Key, Arc<crate::board::definition::FootprintDefinition>>,
+    instance_records: Option<crate::instances::Instances>,
+    compact_memberships: Option<CompactMemberships>,
+    use_compact_memberships: bool,
+    size_limit_exceeded: bool,
+    generated_legs: Vec<GeneratedLegRecord<'static>>,
+    test_point_pad: Option<String>,
+}
+
+/// Identical shared pins are reusable, but one immutable address cannot discard a different body.
+fn collect_definition<T: PartialEq>(
+    definitions: &mut BTreeMap<crate::board::definition::Key, Arc<T>>,
+    key: crate::board::definition::Key,
+    definition: &Arc<T>,
+    kind: &str,
+) -> Result<(), String> {
+    if definitions.get(&key).is_some_and(|existing| existing != definition) {
+        return Err(format!("Conflicting pinned {kind} {}/{}.r{} during save", key.0, key.1, key.2));
+    }
+    definitions.insert(key, definition.clone());
+    Ok(())
+}
+
+impl DocumentsEncoder {
+    /// Retain the immutable save snapshot without walking its contents in the input handler.
+    pub fn new(project: Arc<Project>) -> Self {
+        let use_compact_memberships = project.prefer_compact_part_groups && !project.part_group_memberships.is_empty();
+        Self {
+            project,
+            documents: Documents::new(),
+            bytes: Vec::new(),
+            phase: 0,
+            sheet_cursor: 0,
+            cursor: 0,
+            first: true,
+            definitions: BTreeMap::new(),
+            footprint_definitions: BTreeMap::new(),
+            instance_records: None,
+            compact_memberships: None,
+            use_compact_memberships,
+            size_limit_exceeded: false,
+            generated_legs: Vec::new(),
+            test_point_pad: None,
+        }
+    }
+
+    /// Write at most `records` records or phase transitions. The board-header transition also
+    /// writes its bounded setup (at most 64 material revisions, 128 layers, 127 strata and
+    /// 256 nested prepreg plies) and an enabled baseline within its 16 MiB bound.
+    /// Net and pair records each consume one record budget in their shared instance home.
+    /// An expanded membership home that exceeds a byte limit restarts once using
+    /// compact membership records. Only disposable encoding state changes; no project edit or Save refusal is
+    /// introduced. Legacy layout metadata is adopted on the save snapshot before writing.
+    pub fn step(&mut self, records: usize) -> Result<Option<Documents>, String> {
+        match self.step_records(records) {
+            Err(_) if self.size_limit_exceeded && !self.use_compact_memberships && !self.project.part_group_memberships.is_empty() => {
+                let project = self.project.clone();
+                *self = Self::new(project);
+                self.use_compact_memberships = true;
+                Ok(None)
+            }
+            result => result,
+        }
+    }
+
+    /// Advance the current representation within the caller's incremental record budget.
+    fn step_records(&mut self, records: usize) -> Result<Option<Documents>, String> {
+        for _ in 0..records {
+            match self.phase {
+                0 => {
+                    if self.project.layout.is_none() || self.project.numeric_id_high_water.is_none() {
+                        let root = self.project.layout_root().unwrap_or(".");
+                        self.project = Arc::new(self.project.with_board_folders(root)?);
+                    }
+                    if !self.project.has_sheet_occurrences() {
+                        self.project = Arc::new(self.project.with_sheet_occurrences()?);
+                    }
+                    let p = &self.project;
+                    p.validate_no_connects()?;
+                    crate::part_instances::storage::validate_project(p)?;
+                    let records = p.sheet_instances();
+                    Project::clone(p).install_sheet_instances(records.clone())?;
+                    self.instance_records = Some(records);
+                    if self.use_compact_memberships {
+                        self.compact_memberships = Some(CompactMemberships::from_memberships(&p.part_group_memberships)?);
+                    }
+                    let sheets = p
+                        .sheets
+                        .iter()
+                        .map(|sheet| SheetReference {
+                            id: sheet.sheet_id,
+                            name: sheet.sheet_name.clone(),
+                            file: format!("sheets/{}.json", sheet.sheet_id),
+                        })
+                        .collect::<Vec<_>>();
+                    if !p.schematic_packages.assignments.is_empty() && p.board_target().is_some() {
+                        return Err("Schematic package choices require a project without a board.".into());
+                    }
+                    p.net_classes.validate()?;
+                    let has_classes = !p.net_classes.definitions.is_empty();
+                    if p.net_registry.has_class_bindings() && !has_classes {
+                        return Err("Net class assignments require their class catalog.".into());
+                    }
+                    p.part_groups.validate()?;
+                    let has_part_groups = !p.part_groups.groups.is_empty();
+                    if !p.part_group_memberships.is_empty() {
+                        if !has_part_groups {
+                            return Err("Part-group memberships require their group catalog.".into());
+                        }
+                        p.validate_part_group_memberships(p.part_group_memberships.iter())?;
+                    }
+                    if p.net_registry.has_generated_numbers() && p.net_registry.records.iter().any(|record| record.generated_number.is_none()) {
+                        return Err("Numbered net registries require a number on every record.".into());
+                    }
+                    p.assembly_profiles.validate(&p.board.assembly_profiles)?;
+                    let has_profiles = !p.assembly_profiles.is_empty();
+                    let recipes = p.output_recipes();
+                    crate::board::output_recipe::validate_recipes(recipes, p.board_target().map(|target| target.board))?;
+                    if p.pin_function_count() > crate::pin_functions::MAX_CHOICES {
+                        return Err("Alternate pin function selection limit reached.".into());
+                    }
+                    let layout = p.layout.as_ref().ok_or("missing project layout")?;
+                    let records = p
+                        .boards()
+                        .map(|board| {
+                            Ok(FolderReference {
+                                id: board.target.board,
+                                name: board.name().into(),
+                                folder: layout.folder.clone().ok_or("missing board folder")?,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, String>>()?;
+                    write!(self.bytes, "{{\n  \"format\": \"{CURRENT_PROJECT_FORMAT}\",\n  \"id\": \"{}\",\n  \"name\": {},\n", p.id, json(&p.name)?)
+                        .map_err(|e| e.to_string())?;
+                    let high_water = p.numeric_id_high_water.ok_or("missing numeric ID watermark")?;
+                    writeln!(self.bytes, "  \"numeric_id_high_water\": {high_water},").map_err(|e| e.to_string())?;
+                    writeln!(self.bytes, "  \"layout_root\": {},", json(&layout.root)?).map_err(|e| e.to_string())?;
+                    writeln!(self.bytes, "  \"boards\": {},", json(&records)?).map_err(|e| e.to_string())?;
+                    if has_classes {
+                        // At most 256 bounded definitions, each on its own line for Git diffs.
+                        self.bytes.extend_from_slice(b"  \"net_classes\": {\n    \"format\": \"pcbcraft-net-classes/1\",\n    \"definitions\": [\n");
+                        for (index, class) in p.net_classes.definitions.iter().enumerate() {
+                            let comma = if index + 1 == p.net_classes.definitions.len() { "" } else { "," };
+                            writeln!(self.bytes, "      {}{comma}", json(class)?).map_err(|e| e.to_string())?;
+                        }
+                        self.bytes.extend_from_slice(b"    ]\n  },\n");
+                    }
+                    if has_part_groups {
+                        // Same bounded one-entry-per-line layout as the net-class catalog.
+                        writeln!(self.bytes, "  \"part_groups\": {{\n    \"format\": \"{}\",\n    \"groups\": [", crate::part_groups::FORMAT)
+                            .map_err(|e| e.to_string())?;
+                        for (index, group) in p.part_groups.groups.iter().enumerate() {
+                            let comma = if index + 1 == p.part_groups.groups.len() { "" } else { "," };
+                            writeln!(self.bytes, "      {}{comma}", json(group)?).map_err(|e| e.to_string())?;
+                        }
+                        self.bytes.extend_from_slice(b"    ]\n  },\n");
+                    }
+                    if has_profiles {
+                        writeln!(self.bytes, "  \"assembly_profiles\": {},", json(p.assembly_profiles.as_ref())?).map_err(|e| e.to_string())?;
+                    }
+                    if !recipes.is_empty() {
+                        self.bytes.extend_from_slice(b"  \"output_recipes\": [\n");
+                        let mut first = true;
+                        for recipe in recipes {
+                            record(&mut self.bytes, &mut first, recipe)?;
+                        }
+                        self.bytes.extend_from_slice(b"\n  ],\n");
+                    }
+                    write_parameters(&mut self.bytes, &p.parameters)?;
+                    write!(self.bytes, "  \"sheets\": {},\n  \"components\": [\n", json(&sheets)?).map_err(|e| e.to_string())?;
+                    self.next();
+                }
+                1 => {
+                    if let Some((&id, c)) = self.project.components.range((std::ops::Bound::Excluded(self.cursor), std::ops::Bound::Unbounded)).next()
+                    {
+                        record(
+                            &mut self.bytes,
+                            &mut self.first,
+                            &ComponentRecord {
+                                id,
+                                library: c.definition.library.as_str().into(),
+                                definition: c.definition.id.as_str().into(),
+                                definition_revision: c.definition.revision(),
+                                reference_number: c.reference_number,
+                                reference: c.reference.as_str().into(),
+                                value: c.value.as_str().into(),
+                                metadata: (!c.metadata.is_empty()).then(|| c.metadata.clone()),
+                                part: c.part.as_ref().map(|part| part.record()),
+                                no_connects: crate::no_connect::write_intents(&c.no_connects),
+                                pin_functions: self.project.pin_functions.owner(c.ordinal).and_then(crate::pin_functions::write_choices),
+                                designator_locked: c.designator_locked.then_some(true),
+                            },
+                        )?;
+                        if let Some(part) = &c.part {
+                            crate::part_instances::storage::collect(part, &mut self.documents)?;
+                        }
+                        collect_definition(
+                            &mut self.definitions,
+                            (c.definition.library.clone(), c.definition.id.clone(), c.definition.revision()),
+                            &c.definition,
+                            "symbol",
+                        )?;
+                        self.cursor = id;
+                    } else {
+                        if self.project.schematic_packages.assignments.is_empty() {
+                            self.finish_project_document()?;
+                        } else {
+                            self.bytes.extend_from_slice(b"  ],\n  \"footprint_choices\": [\n");
+                            self.cursor = 0;
+                            self.first = true;
+                            self.phase = 14;
+                        }
+                    }
+                }
+                14 => {
+                    if let Some((&id, assignment)) =
+                        self.project.schematic_packages.assignments.range((std::ops::Bound::Excluded(self.cursor), std::ops::Bound::Unbounded)).next()
+                    {
+                        record(&mut self.bytes, &mut self.first, assignment)?;
+                        let key = assignment.key();
+                        let definition =
+                            self.project.schematic_packages.definitions.get(&key).ok_or("unresolved schematic footprint choice during save")?;
+                        collect_definition(&mut self.footprint_definitions, key, definition, "footprint")?;
+                        self.cursor = id;
+                    } else {
+                        self.finish_project_document()?;
+                    }
+                }
+                15 => {
+                    let records = self.instance_records.as_ref().ok_or("missing instance encoding state")?;
+                    if let Some(occurrence) = records.sheet_occurrences.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, occurrence)?;
+                        self.cursor += 1;
+                    } else {
+                        if records.net_registry.is_some() {
+                            self.bytes.extend_from_slice(b"  ],\n  \"net_registry\": {\n    \"records\": [\n");
+                            self.cursor = 0;
+                            self.first = true;
+                            self.phase = 16;
+                        } else if records.part_group_memberships.is_some() {
+                            self.start_part_group_memberships(b"  ],\n")?;
+                        } else {
+                            self.finish_instance_document(InstanceTail::Occurrences)?;
+                        }
+                    }
+                }
+                16 => {
+                    let registry =
+                        self.instance_records.as_ref().and_then(|records| records.net_registry.as_ref()).ok_or("Missing registry encoding state.")?;
+                    if let Some(net) = registry.records.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, net)?;
+                        self.cursor += 1;
+                    } else if registry.has_pairs() {
+                        self.bytes.extend_from_slice(b"    ],\n    \"pairs\": [\n");
+                        self.cursor = 0;
+                        self.first = true;
+                        self.phase = 20;
+                    } else {
+                        self.finish_registry()?;
+                    }
+                }
+                20 => {
+                    let registry =
+                        self.instance_records.as_ref().and_then(|records| records.net_registry.as_ref()).ok_or("Missing pair encoding state.")?;
+                    if let Some(pair) = registry.pairs.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, pair)?;
+                        self.cursor += 1;
+                    } else {
+                        self.finish_registry()?;
+                    }
+                }
+                19 if self.use_compact_memberships => {
+                    let memberships = self.compact_memberships.as_ref().ok_or("Missing compact part-group membership encoding state.")?;
+                    if let Some(row) = memberships.part_instances.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, row)?;
+                        self.cursor += 1;
+                    } else {
+                        self.finish_instance_document(InstanceTail::CompactMemberships)?;
+                    }
+                }
+                19 => {
+                    let memberships = self
+                        .instance_records
+                        .as_ref()
+                        .and_then(|records| records.part_group_memberships.as_ref())
+                        .ok_or("Missing part-group membership encoding state.")?;
+                    if let Some(membership) = memberships.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, membership)?;
+                        self.cursor += 1;
+                    } else {
+                        self.finish_instance_document(InstanceTail::Memberships)?;
+                    }
+                }
+                12 => {
+                    if let Some(label) = self.project.sheets[self.sheet_cursor].net_labels.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, label)?;
+                        self.cursor += 1;
+                    } else {
+                        self.bytes.extend_from_slice(b"  ],\n  \"labels\": [\n");
+                        self.cursor = 0;
+                        self.first = true;
+                        self.phase = 2;
+                    }
+                }
+                2 => {
+                    if let Some(label) = self.project.sheets[self.sheet_cursor].labels.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, label)?;
+                        self.cursor += 1;
+                    } else {
+                        self.bytes.extend_from_slice(b"  ],\n  \"subsheets\": [\n");
+                        self.next();
+                    }
+                }
+                3 => {
+                    if let Some(block) = self.project.sheets[self.sheet_cursor].subsheets.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, block)?;
+                        self.cursor += 1;
+                    } else {
+                        self.bytes.extend_from_slice(b"  ],\n  \"symbols\": [\n");
+                        self.next();
+                    }
+                }
+                4 => {
+                    if let Some(s) = self.project.sheets[self.sheet_cursor].symbols.get(self.cursor as usize) {
+                        record(
+                            &mut self.bytes,
+                            &mut self.first,
+                            &Placement {
+                                id: s.ordinal,
+                                component: s.component,
+                                unit: s.unit.as_str().into(),
+                                x_nm: s.position.x_nm,
+                                y_nm: s.position.y_nm,
+                                rotation: u16::from(s.rotation) * 90,
+                                mirrored: s.mirrored.then_some(true),
+                                field_layout: (!s.field_layout.is_empty()).then(|| s.field_layout.clone()),
+                            },
+                        )?;
+                        self.cursor += 1;
+                    } else {
+                        self.bytes.extend_from_slice(b"  ],\n  \"junctions\": [\n");
+                        self.next();
+                    }
+                }
+                5 => {
+                    if let Some((&id, p)) = self.project.sheets[self.sheet_cursor]
+                        .junctions
+                        .range((std::ops::Bound::Excluded(self.cursor), std::ops::Bound::Unbounded))
+                        .next()
+                    {
+                        record(&mut self.bytes, &mut self.first, &Junction { id, x_nm: p.x_nm, y_nm: p.y_nm })?;
+                        self.cursor = id;
+                    } else {
+                        self.bytes.extend_from_slice(b"  ],\n  \"wires\": [\n");
+                        self.next();
+                    }
+                }
+                6 => {
+                    if let Some(w) = self.project.sheets[self.sheet_cursor].wires.get(self.cursor as usize) {
+                        let [from, to] = w.endpoints();
+                        record(
+                            &mut self.bytes,
+                            &mut self.first,
+                            &Connection { id: w.ordinal, from: from.into(), to: to.into(), bends: w.bends.clone() },
+                        )?;
+                        self.cursor += 1;
+                    } else {
+                        let generated = {
+                            let sheet = &self.project.sheets[self.sheet_cursor];
+                            sheet
+                                .generated_legs
+                                .iter()
+                                .filter(|leg| sheet.wires.iter().any(|wire| leg.matches(wire)))
+                                .map(GeneratedLegRecord::from)
+                                .collect::<Vec<_>>()
+                        };
+                        self.generated_legs = generated;
+                        if self.generated_legs.is_empty() {
+                            self.finish_sheet_routes()?;
+                        } else {
+                            self.bytes.extend_from_slice(b"  ],\n  \"generated_legs\": [\n");
+                            self.cursor = 0;
+                            self.first = true;
+                            self.phase = 17;
+                        }
+                    }
+                }
+                17 => {
+                    if let Some(leg) = self.generated_legs.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, leg)?;
+                        self.cursor += 1;
+                    } else {
+                        self.finish_sheet_routes()?;
+                    }
+                }
+                18 => {
+                    if let Some(&id) = self.project.sheets[self.sheet_cursor]
+                        .no_connect_ends
+                        .range((std::ops::Bound::Excluded(self.cursor), std::ops::Bound::Unbounded))
+                        .next()
+                    {
+                        record(&mut self.bytes, &mut self.first, &id)?;
+                        self.cursor = id;
+                    } else {
+                        self.finish_sheet()?;
+                    }
+                }
+                BOARD_TRACKS => {
+                    if let Some(track) = self.project.board.tracks.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, track)?;
+                        self.cursor += 1;
+                    } else {
+                        self.bytes.extend_from_slice(BOARD_ARRAY_END);
+                        self.start_board_list_after_tracks();
+                    }
+                }
+                BOARD_VIAS => {
+                    if let Some(via) = self.project.board.vias.get(self.cursor as usize) {
+                        record(&mut self.bytes, &mut self.first, via)?;
+                        self.cursor += 1;
+                    } else {
+                        self.bytes.extend_from_slice(BOARD_ARRAY_END);
+                        self.start_board_list_after_vias();
+                    }
+                }
+                BOARD_PAD_TEST_POINTS => self.step_pad_test_points()?,
+                BOARD_VIA_TEST_POINTS => self.step_via_test_points()?,
+                7 => {
+                    if let Some((&id, assignment)) =
+                        self.project.board.assignments.range((std::ops::Bound::Excluded(self.cursor), std::ops::Bound::Unbounded)).next()
+                    {
+                        record(&mut self.bytes, &mut self.first, assignment)?;
+                        let key = assignment.key();
+                        let definition = self.project.board.definitions.get(&key).ok_or("unresolved assigned footprint during save")?;
+                        collect_definition(&mut self.footprint_definitions, key, definition, "footprint")?;
+                        self.cursor = id;
+                    } else {
+                        if !self.project.board.assignments.is_empty() {
+                            self.bytes.extend_from_slice(BOARD_FOOTPRINTS_AFTER_ASSIGNMENTS);
+                        }
+                        self.next();
+                    }
+                }
+                8 => {
+                    if let Some(f) = self.project.board.footprints().get(self.cursor as usize) {
+                        if let Some(key) = f.key() {
+                            let definition = self.project.board.definitions.get(&key).ok_or("unresolved pinned footprint during save")?;
+                            collect_definition(&mut self.footprint_definitions, key, definition, "footprint")?;
+                        }
+                        record(&mut self.bytes, &mut self.first, f)?;
+                        self.cursor += 1;
+                    } else {
+                        self.finish_document(self.project.board_document_path().ok_or("missing board document path")?)?;
+                        self.next();
+                    }
+                }
+                9 => {
+                    let next =
+                        self.project.board.baseline.as_ref().and_then(|baseline| {
+                            baseline.components.range((std::ops::Bound::Excluded(self.cursor), std::ops::Bound::Unbounded)).next()
+                        });
+                    if let Some((&id, component)) = next {
+                        if let Some(package) = &component.package
+                            && let Some(library) = &package.library
+                        {
+                            let key = (library.clone(), package.definition.clone(), package.revision);
+                            let definition = self.project.board.definitions.get(&key).ok_or("unresolved accepted package during save")?;
+                            collect_definition(&mut self.footprint_definitions, key, definition, "footprint")?;
+                        }
+                        self.cursor = id;
+                    } else {
+                        self.next();
+                    }
+                }
+                10 => {
+                    if let Some(((library, id, revision), definition)) = self.definitions.pop_first() {
+                        let mut bytes = Vec::new();
+                        saved_document(&mut bytes, &definition)?;
+                        self.documents.insert(format!("library/symbols/{library}/{id}.r{revision}.json"), bytes);
+                    } else {
+                        self.next();
+                    }
+                }
+                11 => {
+                    if let Some(((library, id, revision), definition)) = self.footprint_definitions.pop_first() {
+                        crate::part_instances::storage::insert(
+                            &mut self.documents,
+                            format!("library/footprints/{library}/{id}.r{revision}.json"),
+                            crate::board::definition::write_saved(&definition)?,
+                        )?;
+                    } else {
+                        self.size_limit_exceeded = self.documents.values().map(Vec::len).sum::<usize>() > MAX_DOCUMENTS_BYTES;
+                        check_documents(&self.documents)?;
+                        self.phase = 13;
+                        return Ok(Some(std::mem::take(&mut self.documents)));
+                    }
+                }
+                _ => return Err("document encoding is already complete".to_owned()),
+            }
+            if self.bytes.len() > MAX_DOCUMENT_BYTES {
+                self.size_limit_exceeded = true;
+                return Err("encoded document exceeds its size limit".to_owned());
+            }
+        }
+        Ok(None)
+    }
+
+    /// Finish components/package choices, writing adopted instances in their single storage home
+    /// before starting sheets. Instance records consume the ordinary incremental record budget.
+    /// Board-owned instances always use the current header, including after a compact retry.
+    fn finish_project_document(&mut self) -> Result<(), String> {
+        if self.instance_records.is_some() {
+            if self.project.board_target().is_some() {
+                self.finish_document(ENTRY_POINT.to_owned())?;
+                let board = self.project.board_target().ok_or("missing registered board")?.board;
+                write!(self.bytes, "{{\n  \"format\": \"{CURRENT_INSTANCES_FORMAT}\",\n  \"board\": \"{board}\",\n")
+                    .map_err(|error| error.to_string())?;
+            } else {
+                self.bytes.extend_from_slice(b"  ],\n  \"schematic_instances\": {\n");
+            }
+            let records = self.instance_records.as_ref().ok_or("missing instance encoding state")?;
+            write!(self.bytes, "  \"circuit_uses\": {},\n  \"sheet_occurrences\": [\n", json(&records.circuit_uses)?)
+                .map_err(|error| error.to_string())?;
+            self.cursor = 0;
+            self.first = true;
+            self.phase = 15;
+            return Ok(());
+        }
+        self.finish_document(ENTRY_POINT.to_owned())?;
+        self.next();
+        sheet_header(&mut self.bytes, &self.project.sheets[self.sheet_cursor])?;
+        self.phase = 12;
+        Ok(())
+    }
+
+    /// Close the net registry after its last list and advance to memberships or the next document.
+    fn finish_registry(&mut self) -> Result<(), String> {
+        if self.instance_records.as_ref().is_some_and(|records| records.part_group_memberships.is_some()) {
+            self.start_part_group_memberships(b"    ]\n  },\n")
+        } else {
+            self.finish_instance_document(InstanceTail::Registry)
+        }
+    }
+
+    /// Open either the original membership list or a bounded dictionary and per-instance rows.
+    fn start_part_group_memberships(&mut self, close: &[u8]) -> Result<(), String> {
+        self.bytes.extend_from_slice(close);
+        if self.use_compact_memberships {
+            let memberships = self.compact_memberships.as_ref().ok_or("Missing compact part-group membership encoding state.")?;
+            write!(
+                self.bytes,
+                "  \"compact_part_group_memberships\": {{\n    \"groups\": {},\n    \"part_instances\": [\n",
+                json(&memberships.groups())?
+            )
+            .map_err(|error| error.to_string())?;
+        } else {
+            self.bytes.extend_from_slice(b"  \"part_group_memberships\": [\n");
+        }
+        self.cursor = 0;
+        self.first = true;
+        self.phase = 19;
+        Ok(())
+    }
+
+    /// Close the selected instance home after its last list, preserving original bytes when the
+    /// optional registry and memberships are absent. Records consume individual incremental
+    /// batches before sheet encoding resumes.
+    fn finish_instance_document(&mut self, tail: InstanceTail) -> Result<(), String> {
+        let path = self.project.instances_document_path();
+        self.bytes.extend_from_slice(match (path.is_some(), tail) {
+            (true, InstanceTail::Occurrences) => b"  ]\n}\n",
+            (false, InstanceTail::Occurrences) => b"    ]\n  }\n}\n",
+            (true, InstanceTail::Registry) => b"    ]\n  }\n}\n",
+            (false, InstanceTail::Registry) => b"    ]\n  }\n  }\n}\n",
+            (true, InstanceTail::Memberships) => b"  ]\n}\n",
+            (false, InstanceTail::Memberships) => b"  ]\n  }\n}\n",
+            (true, InstanceTail::CompactMemberships) => b"    ]\n  }\n}\n",
+            (false, InstanceTail::CompactMemberships) => b"    ]\n  }\n  }\n}\n",
+        });
+        if self.bytes.len() > MAX_DOCUMENT_BYTES {
+            self.size_limit_exceeded = true;
+            return Err("Encoded instance document exceeds its size limit.".into());
+        }
+        self.documents.insert(path.unwrap_or_else(|| ENTRY_POINT.into()), std::mem::take(&mut self.bytes));
+        self.next();
+        sheet_header(&mut self.bytes, &self.project.sheets[self.sheet_cursor])?;
+        self.phase = 12;
+        Ok(())
+    }
+
+    /// Close the current sheet and start the next sheet or the board. The explicit phase keeps
+    /// the transition independent of whether the sheet ended after wires or generated legs.
+    fn finish_sheet(&mut self) -> Result<(), String> {
+        self.finish_document(format!("sheets/{}.json", self.project.sheets[self.sheet_cursor].sheet_id))?;
+        self.sheet_cursor += 1;
+        if self.sheet_cursor < self.project.sheets.len() {
+            self.cursor = 0;
+            self.first = true;
+            sheet_header(&mut self.bytes, &self.project.sheets[self.sheet_cursor])?;
+            self.phase = 12;
+        } else if self.project.board_target().is_some() {
+            board_header(&mut self.bytes, &self.project)?;
+            if self.project.board.tracks.is_empty() {
+                self.start_board_list_after_tracks();
+            } else {
+                self.start_board_list(BOARD_TRACKS, BOARD_TRACKS_START);
+            }
+        } else {
+            self.phase = 9;
+            self.cursor = 0;
+            self.first = true;
+        }
+        Ok(())
+    }
+
+    /// Append endpoint intent after wires and optional generated-leg records.
+    /// Records remain incremental, with the ordinary sheet close shared by all formats.
+    fn finish_sheet_routes(&mut self) -> Result<(), String> {
+        if self.project.sheets[self.sheet_cursor].no_connect_ends.is_empty() {
+            return self.finish_sheet();
+        }
+        self.bytes.extend_from_slice(b"  ],\n  \"no_connect_ends\": [\n");
+        self.cursor = 0;
+        self.first = true;
+        self.phase = 18;
+        Ok(())
+    }
+
+    /// Start vias when present, otherwise continue past routed copper.
+    fn start_board_list_after_tracks(&mut self) {
+        if self.project.board.vias.is_empty() {
+            self.start_board_list_after_vias();
+        } else {
+            self.start_board_list(BOARD_VIAS, BOARD_VIAS_START);
+        }
+    }
+
+    /// Test-point marks follow routed copper and precede placements.
+    fn start_board_list_after_vias(&mut self) {
+        if self.project.board.has_test_points() {
+            self.start_board_list(BOARD_PAD_TEST_POINTS, BOARD_TEST_POINTS_START);
+        } else {
+            self.start_board_placements();
+        }
+    }
+
+    /// Open a board array and reset the incremental record cursor and separator.
+    fn start_board_list(&mut self, phase: u8, start: &[u8]) {
+        self.bytes.extend_from_slice(start);
+        self.phase = phase;
+        self.cursor = 0;
+        self.first = true;
+    }
+
+    /// Emit at most one mark or advance one placement; a sparse board cannot skip a whole run
+    /// of unmarked placements inside one budget step.
+    fn step_pad_test_points(&mut self) -> Result<(), String> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let Some(footprint) = self.project.board.footprints().get(self.cursor as usize) else {
+            self.phase = BOARD_VIA_TEST_POINTS;
+            self.cursor = 0;
+            return Ok(());
+        };
+        let after = self.test_point_pad.as_deref().map_or(Unbounded, Excluded);
+        if let Some((pad, &flags)) = footprint.test_points.range::<str, _>((after, Unbounded)).next() {
+            let mark = crate::board::test_points::Record::pad(footprint.id, pad.clone(), flags);
+            record(&mut self.bytes, &mut self.first, &mark)?;
+            self.test_point_pad = Some(pad.clone());
+        } else {
+            self.cursor += 1;
+            self.test_point_pad = None;
+        }
+        Ok(())
+    }
+
+    /// Visit one via per budget step after the pads, retaining UUID order and the array separator.
+    fn step_via_test_points(&mut self) -> Result<(), String> {
+        if let Some(via) = self.project.board.vias.get(self.cursor as usize) {
+            if !via.test_points.is_empty() {
+                let mark = crate::board::test_points::Record::via(via.id, via.test_points);
+                record(&mut self.bytes, &mut self.first, &mark)?;
+            }
+            self.cursor += 1;
+        } else {
+            self.bytes.extend_from_slice(BOARD_ARRAY_END);
+            self.start_board_placements();
+        }
+        Ok(())
+    }
+
+    /// Continue into the ordinary assignment and footprint phases after the optional marks.
+    fn start_board_placements(&mut self) {
+        self.start_board_list(7, board_placements_header(&self.project));
+    }
+
+    /// Advance to the next list and reset its ordering cursor and separator state.
+    fn next(&mut self) {
+        self.phase += 1;
+        self.cursor = 0;
+        self.first = true;
+    }
+
+    /// Close the last array and object and retain the exact bytes under the document's path.
+    fn finish_document(&mut self, path: String) -> Result<(), String> {
+        self.bytes.extend_from_slice(DOCUMENT_END);
+        if self.bytes.len() > MAX_DOCUMENT_BYTES {
+            self.size_limit_exceeded = true;
+            return Err(format!("{path}: encoded document exceeds its size limit"));
+        }
+        self.documents.insert(path, std::mem::take(&mut self.bytes));
+        Ok(())
+    }
+}
+
+const BOARD_PAD_TEST_POINTS: u8 = 21;
+const BOARD_VIA_TEST_POINTS: u8 = 22;
+const BOARD_TRACKS: u8 = 23;
+const BOARD_VIAS: u8 = 24;
+const BOARD_TRACKS_START: &[u8] = b"  \"tracks\": [\n";
+const BOARD_VIAS_START: &[u8] = b"  \"vias\": [\n";
+const BOARD_TEST_POINTS_START: &[u8] = b"  \"test_points\": [\n";
+const BOARD_ARRAY_END: &[u8] = b"  ],\n";
+const BOARD_FOOTPRINTS_AFTER_ASSIGNMENTS: &[u8] = b"  ],\n  \"footprints\": [\n";
+const DOCUMENT_END: &[u8] = b"  ]\n}\n";
+
+/// Count native board bytes without retaining the output. Stop at the same cap as Save.
+#[derive(Default)]
+struct BoardByteCounter(usize);
+
+impl Write for BoardByteCounter {
+    /// Refuse the first excess byte; never return a partial successful write.
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > MAX_DOCUMENT_BYTES - self.0 {
+            return Err(std::io::Error::other("board document exceeds the 16 MiB limit"));
+        }
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    /// No output is buffered.
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Check the native board document before adopting an edited board with copper, package maps
+/// or test-point marks. Use the native writer's header, record framing, serialized fields and closing bytes.
+pub(crate) fn check_board_document_size(project: &Project) -> Result<(), String> {
+    let mut bytes = BoardByteCounter::default();
+    board_header(&mut bytes, project)?;
+    count_board_array(&mut bytes, BOARD_TRACKS_START, &project.board.tracks)?;
+    count_board_array(&mut bytes, BOARD_VIAS_START, &project.board.vias)?;
+    if project.board.has_test_points() {
+        let mut first = true;
+        bytes.write_all(BOARD_TEST_POINTS_START).map_err(|error| error.to_string())?;
+        use crate::board::test_points::Record;
+        for footprint in project.board.footprints() {
+            for (pad, &flags) in &footprint.test_points {
+                record(&mut bytes, &mut first, &Record::pad(footprint.id, pad.clone(), flags))?;
+            }
+        }
+        for via in project.board.vias.iter().filter(|via| !via.test_points.is_empty()) {
+            record(&mut bytes, &mut first, &Record::via(via.id, via.test_points))?;
+        }
+        bytes.write_all(BOARD_ARRAY_END).map_err(|error| error.to_string())?;
+    }
+    bytes.write_all(board_placements_header(project)).map_err(|error| error.to_string())?;
+    let mut first = true;
+    for assignment in project.board.assignments.values() {
+        record(&mut bytes, &mut first, assignment)?;
+    }
+    if !project.board.assignments.is_empty() {
+        bytes.write_all(BOARD_FOOTPRINTS_AFTER_ASSIGNMENTS).map_err(|error| error.to_string())?;
+        first = true;
+    }
+    for footprint in project.board.footprints() {
+        record(&mut bytes, &mut first, footprint)?;
+    }
+    bytes.write_all(DOCUMENT_END).map_err(|error| error.to_string())
+}
+
+/// Count an optional routed-copper list with the same framing and record writer as Save.
+fn count_board_array(bytes: &mut BoardByteCounter, start: &[u8], records: &[impl Serialize]) -> Result<(), String> {
+    if !records.is_empty() {
+        bytes.write_all(start).map_err(|error| error.to_string())?;
+        let mut first = true;
+        for item in records {
+            record(bytes, &mut first, item)?;
+        }
+        bytes.write_all(BOARD_ARRAY_END).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Open the next canonical array, shared by Save and the board size check.
+fn board_placements_header(project: &Project) -> &'static [u8] {
+    if project.board.assignments.is_empty() { b"  \"footprints\": [\n" } else { b"  \"assignments\": [\n" }
+}
+
+/// Emit the same current header for folder saves, packed saves and board size preflight.
+/// Optional authored records are omitted when absent.
+fn board_header(bytes: &mut impl Write, project: &Project) -> Result<(), String> {
+    crate::board::zones::validate(project)?;
+    crate::board::arc::validate(project, &project.board.arcs)?;
+    crate::board::teardrop::validate(project)?;
+    let board = &project.board;
+    write!(bytes, "{{\n  \"format\": \"{CURRENT_BOARD_FORMAT}\",\n").map_err(|error| error.to_string())?;
+    if let Some(setup) = &board.setup {
+        bytes.write_all(b"  \"setup\": {\n").map_err(|error| error.to_string())?;
+        if !setup.materials().is_empty() {
+            bytes.write_all(b"    \"materials\": [\n").map_err(|error| error.to_string())?;
+            let mut first = true;
+            for material in setup.materials() {
+                record(bytes, &mut first, material)?;
+            }
+            bytes.write_all(b"    ],\n").map_err(|error| error.to_string())?;
+        }
+        bytes.write_all(b"    \"layers\": [\n").map_err(|error| error.to_string())?;
+        let mut first = true;
+        for layer in setup.layers() {
+            record(bytes, &mut first, layer)?;
+        }
+        write!(bytes, "    ],\n    \"stackup\": {{\n      \"id\": \"{}\",\n      \"strata\": [\n", setup.stackup().id).map_err(|e| e.to_string())?;
+        first = true;
+        for stratum in &setup.stackup().strata {
+            record(bytes, &mut first, stratum)?;
+        }
+        bytes.write_all(b"      ]").map_err(|error| error.to_string())?;
+        let stackup = setup.stackup();
+        if !stackup.layer_groups.is_empty() {
+            bytes.write_all(b",\n      \"layer_groups\": [\n").map_err(|error| error.to_string())?;
+            let mut first = true;
+            for group in &stackup.layer_groups {
+                record(bytes, &mut first, group)?;
+            }
+            bytes.write_all(b"      ]").map_err(|error| error.to_string())?;
+        }
+        for (field, value) in [
+            ("finished_thickness_nm", stackup.finished_thickness_nm),
+            ("finished_thickness_tolerance_nm", stackup.finished_thickness_tolerance_nm),
+            ("declared_minimum_thickness_nm", stackup.declared_minimum_thickness_nm),
+        ] {
+            if let Some(value) = value {
+                write!(bytes, ",\n      \"{field}\": {value}").map_err(|e| e.to_string())?;
+            }
+        }
+        bytes.write_all(b"\n    }\n  },\n").map_err(|error| error.to_string())?;
+    }
+    if let Some(baseline) = &board.baseline {
+        let encoded = baseline.encode()?;
+        bytes.write_all(b"  \"baseline\": ").map_err(|error| error.to_string())?;
+        for (index, line) in encoded.split(|byte| *byte == b'\n').enumerate() {
+            if index != 0 {
+                bytes.write_all(b"\n  ").map_err(|error| error.to_string())?;
+            }
+            bytes.write_all(line).map_err(|error| error.to_string())?;
+        }
+        bytes.write_all(b",\n").map_err(|error| error.to_string())?;
+    }
+    if let Some(rules) = &board.rules {
+        rules.validate()?;
+        writeln!(bytes, "  \"rules\": {},", serde_json::to_string(rules).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
+    if let Some(origin) = &board.placement_origin {
+        origin.validate()?;
+        writeln!(bytes, "  \"placement_origin\": {},", serde_json::to_string(origin).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
+    if !board.assembly_profiles.is_empty() {
+        project.assembly_profiles.validate(&board.assembly_profiles)?;
+        writeln!(bytes, "  \"assembly_profiles\": {},", json(&board.assembly_profiles)?).map_err(|e| e.to_string())?;
+    }
+    if let Some(settings) = &board.silkscreen {
+        writeln!(bytes, "  \"silkscreen\": {},", serde_json::to_string(settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
+    if let Some(outline) = &board.outline {
+        writeln!(bytes, "  \"outline\": {},", serde_json::to_string(outline).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
+    if let Some(graphics) = &board.drawings {
+        bytes.write_all(b"  \"graphics\": {\n    \"layers\": [\n").map_err(|error| error.to_string())?;
+        let mut first = true;
+        for layer in &graphics.layers {
+            record(bytes, &mut first, layer)?;
+        }
+        bytes.write_all(b"    ],\n    \"items\": [\n").map_err(|error| error.to_string())?;
+        first = true;
+        for item in &graphics.items {
+            record(bytes, &mut first, item)?;
+        }
+        bytes.write_all(b"    ]\n  },\n").map_err(|error| error.to_string())?;
+    }
+    if !board.zones.is_empty() {
+        bytes.write_all(b"  \"zones\": [\n").map_err(|error| error.to_string())?;
+        let mut first = true;
+        for zone in &board.zones {
+            record(bytes, &mut first, zone)?;
+        }
+        bytes.write_all(b"  ],\n").map_err(|error| error.to_string())?;
+    }
+    if !board.arcs.is_empty() {
+        bytes.write_all(b"  \"arcs\": [\n").map_err(|error| error.to_string())?;
+        let mut first = true;
+        for arc in &board.arcs {
+            record(bytes, &mut first, arc)?;
+        }
+        bytes.write_all(b"  ],\n").map_err(|error| error.to_string())?;
+    }
+    if !board.teardrops.is_empty() {
+        bytes.write_all(b"  \"teardrops\": [\n").map_err(|error| error.to_string())?;
+        let mut first = true;
+        for intent in &board.teardrops {
+            record(bytes, &mut first, intent)?;
+        }
+        bytes.write_all(b"  ],\n").map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Keep commas on their own lines so adding a record never rewrites the previous record.
+fn record(bytes: &mut impl Write, first: &mut bool, value: &impl Serialize) -> Result<(), String> {
+    if !*first {
+        bytes.write_all(b"\n    ,\n").map_err(|error| error.to_string())?;
+    }
+    *first = false;
+    bytes.write_all(b"    ").map_err(|error| error.to_string())?;
+    serde_json::to_writer(&mut *bytes, value).map_err(|e| e.to_string())?;
+    bytes.write_all(b"\n").map_err(|error| error.to_string())
+}
+
+/// Serialize a small header field without introducing unstable object ordering.
+fn json(value: &impl Serialize) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|e| e.to_string())
+}
+
+/// Reuse the saved-symbol field order while making each array separator independent of its
+/// previous record. Removing the legacy embedding indentation makes this a standalone file.
+fn saved_document(bytes: &mut Vec<u8>, definition: &crate::schematic::SymbolDefinition) -> Result<(), String> {
+    let mut embedded = Vec::new();
+    crate::library::write_saved_copy(&mut embedded, definition)?;
+    let text = std::str::from_utf8(&embedded).map_err(|e| e.to_string())?;
+    for line in text.lines() {
+        let line = line.strip_prefix("      ").unwrap_or(line);
+        let record = line.strip_suffix(',').unwrap_or(line);
+        bytes.extend_from_slice(record.as_bytes());
+        bytes.push(b'\n');
+        if line.ends_with(',') {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            bytes.extend_from_slice(indent.as_bytes());
+            bytes.extend_from_slice(b",\n");
+        }
+    }
+    Ok(())
+}
+
+/// Write the bounded sheet header and return its first incremental record phase. Flat
+/// sheets retain version 1 and bypass hierarchy lists; named anchors add a bounded phase
+/// before those lists in version 3. Explicit field appearance uses version 4, net-name
+/// appearance version 5, mirrored placements version 6, and live generated contact-leg
+/// provenance version 7; wire-end intent uses version 8. Paper uses version 9, a superset of 8
+/// whose generated-leg and wire-end arrays are optional. Every sheet with paper is version 9;
+/// only a sheet decoded from an older version and not yet adopted keeps its earlier version.
+/// Versions 4 through 9 retain all three hierarchy/named arrays, including when empty.
+/// Write a nonempty parameter list as a top-level field, one parameter per line so a changed
+/// value changes one line. An empty list writes nothing.
+fn write_parameters(bytes: &mut Vec<u8>, parameters: &crate::parameters::Parameters) -> Result<(), String> {
+    if parameters.is_empty() {
+        return Ok(());
+    }
+    bytes.extend_from_slice(b"  \"parameters\": {\n");
+    for (index, (name, value)) in parameters.iter().enumerate() {
+        let comma = if index + 1 == parameters.len() { "" } else { "," };
+        writeln!(bytes, "    {}: {}{comma}", json(name)?, json(value)?).map_err(|e| e.to_string())?;
+    }
+    bytes.extend_from_slice(b"  },\n");
+    Ok(())
+}
+
+/// Begin a sheet in the current format, retaining any authored paper and its parameters.
+fn sheet_header(bytes: &mut Vec<u8>, sheet: &crate::sheets::SchematicSheet) -> Result<(), String> {
+    let format = if sheet.labels.iter().any(|label| label.parent_pin.is_some()) { SHEET_PIN_FORMAT } else { CURRENT_SHEET_FORMAT };
+    write!(bytes, "{{\n  \"format\": \"{format}\",\n  \"id\": \"{}\",\n", sheet.sheet_id).map_err(|e| e.to_string())?;
+    if let Some(page) = sheet.page {
+        writeln!(bytes, "  \"page\": {},", json(&page.record())?).map_err(|e| e.to_string())?;
+        write_parameters(bytes, &sheet.parameters)?;
+    } else if !sheet.parameters.is_empty() {
+        return Err("sheet parameters require paper".into());
+    }
+    bytes.extend_from_slice(b"  \"net_labels\": [\n");
+    Ok(())
+}

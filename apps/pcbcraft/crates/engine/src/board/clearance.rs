@@ -1,0 +1,716 @@
+//! Immutable board copper queries. Candidate enumeration is conservative and independent of
+//! contact/separation predicates; the exhaustive path is a reference for later spatial indexes.
+use super::{
+    geometry::Contour,
+    pair_index::{PairStep, PairWalk},
+    track::{Land, islands, lands, with_pad_contacts},
+    view::{BoardTarget, BoardView},
+};
+use crate::{CommandError, Project, Session, schematic::Point};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, OnceLock, Weak},
+};
+use uuid::Uuid;
+
+pub(super) mod index;
+mod overlay;
+mod routing;
+pub(super) use routing::{RouteFragments, RouteObstacles};
+pub(crate) mod preparation;
+pub use overlay::{ObstacleId, Overlay, OverlayDecision, OverlayResults};
+
+/// At most one prepared geometry per session, shared across its views without retaining history
+/// snapshots. A contended/poisoned cache is a miss; no geometry is built while holding its lock.
+pub(crate) struct Cached {
+    snapshot: Weak<Project>,
+    target: BoardTarget,
+    geometry: Arc<BoardGeometry>,
+}
+
+impl std::fmt::Debug for Cached {
+    /// Show cache size without traversing model data or exposing a stale snapshot as current.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cached").field("target", &self.target).field("objects", &self.geometry.items.len()).finish()
+    }
+}
+
+/// Runtime source authority. Snapshot-local object/net indices have meaning only under this
+/// authority; neither these indices nor this token are persisted as net bindings.
+#[derive(Clone, Debug)]
+pub struct Authority {
+    snapshot: Arc<Project>,
+    fill_authority: Arc<()>,
+    session: Arc<()>,
+    target: BoardTarget,
+    opening: u64,
+    revision: u64,
+    clearance_nm: i64,
+    rules: super::rules::Effective,
+    class_rules: Option<Arc<super::class_rules::Context>>,
+}
+
+impl Authority {
+    /// The explicit project and physical board checked.
+    pub fn target(&self) -> BoardTarget {
+        self.target
+    }
+    /// The session revision captured before preparing geometry and intended membership.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    /// Conservative broad-phase spacing, including all captured object classes. Each decision
+    /// reports its actual pair threshold; diagnostic overrides cannot weaken class requirements.
+    pub fn clearance_nm(&self) -> i64 {
+        self.clearance_nm
+    }
+    /// Shared resolved values and provenance captured with the immutable board.
+    pub fn rules(&self) -> &super::rules::Effective {
+        &self.rules
+    }
+    /// Captured per-object class contributions, origins and conflicts. Object addresses and
+    /// profile indices expire with this authority; board-default-only queries omit the context.
+    pub fn class_rules(&self) -> Option<&super::class_rules::Context> {
+        self.class_rules.as_deref()
+    }
+    /// The captured board, for engine consumers that need more of the same snapshot than copper.
+    pub(crate) fn view(&self) -> Option<BoardView<'_>> {
+        self.snapshot.board_view(self.target)
+    }
+    /// Reject another session, reopen, Undo/Redo, authored edits or explicit pour changes.
+    /// Rule overrides are immutable inputs: a different override requires a new query.
+    pub fn is_current(&self, session: &Session) -> bool {
+        Arc::ptr_eq(&self.fill_authority, &self.snapshot.fill_authority())
+            && Arc::ptr_eq(&self.session, &session.clearance_identity)
+            && self.opening == session.history_root_revision()
+            && self.revision == session.revision()
+            && session.snapshot().is_some_and(|current| Arc::ptr_eq(&self.snapshot, &current))
+            && self.snapshot.board_view(self.target).is_some()
+    }
+}
+
+/// Source feature type survives projection even when different features have identical contours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObjectKind {
+    Pad,
+    Track,
+    Via,
+    Other,
+}
+
+/// An addressed copper or mechanical obstacle in the query's source snapshot. Membership indices are sorted,
+/// snapshot-local intended nets, never display names. Empty membership stays unknown; a set
+/// with several entries preserves a conflicting-net island rather than choosing its first net.
+#[derive(Clone, Debug)]
+pub struct Object {
+    pub name: String,
+    pub(crate) kind: ObjectKind,
+    pub contour: Contour,
+    pub layers: Vec<Uuid>,
+    pub intended_nets: Vec<usize>,
+    pub at: Point,
+    pub(crate) island: usize,
+    pub(crate) net: Option<String>,
+    /// An opening is an obstacle but never a conductor or a member of any island.
+    pub mechanical: bool,
+}
+
+/// Exact represented-contour decision after candidate enumeration. Contact is independent of
+/// the strict clearance comparison, so conflicting-net tangency is reported even at zero rule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decision {
+    /// Source object index, or absent for a disposable probe.
+    pub first: Option<usize>,
+    pub second: usize,
+    pub gap_nm: f64,
+    pub touches: bool,
+    pub clearance_violation: bool,
+    pub conflicting_nets: bool,
+    /// Actual pair threshold, which may differ from the query's conservative broad-phase radius.
+    pub clearance_nm: i64,
+}
+
+/// Derived decisions retain their authority even when the caller drops the prepared query.
+#[derive(Clone, Debug)]
+pub struct Results {
+    pub authority: Authority,
+    pub decisions: Vec<Decision>,
+    /// Combined intent of a disposable probe; existing-object policy is in the authority.
+    pub probe_rules: Option<super::class_rules::Applied>,
+}
+
+/// A prepared query over one immutable board snapshot and its captured per-object requirements.
+/// Local queries reuse a packed index (or a small-board scan); all-board pairs retain their sweep.
+pub struct ClearanceQuery {
+    authority: Authority,
+    geometry: Arc<BoardGeometry>,
+    copper_layers: Vec<Uuid>,
+    net_rules: Option<super::class_rules::NetRules>,
+    pub(super) trace_chains: std::sync::Mutex<super::track::chains::Cache>,
+}
+
+impl Session {
+    /// Capture a board and effective rule without changing revision, history or project bytes.
+    /// Unknown targets, absent projects and out-of-range clearances fail before preparation.
+    pub fn clearance_query(&self, target: BoardTarget, clearance_nm: i64) -> Result<ClearanceQuery, CommandError> {
+        self.clearance_query_with_rules(target, &serde_json::json!({"clearance_nm":clearance_nm}))
+    }
+
+    /// Capture saved board defaults, or diagnostic overrides that cannot weaken authored limits.
+    /// Rule changes invalidate the returned authority just like copper or connectivity changes.
+    pub fn clearance_query_with_rules(&self, target: BoardTarget, overrides: &serde_json::Value) -> Result<ClearanceQuery, CommandError> {
+        self.clearance_query_impl(target, overrides, false)
+    }
+
+    /// Capture only underlying objects. The teardrop command must project its own retained intents.
+    pub(super) fn teardrop_base_query(&self, target: BoardTarget) -> Result<ClearanceQuery, CommandError> {
+        self.clearance_query_impl(target, &serde_json::json!({}), true)
+    }
+
+    /// Share immutable geometry and policy; only the teardrop command supplies its own polygons.
+    fn clearance_query_impl(
+        &self,
+        target: BoardTarget,
+        overrides: &serde_json::Value,
+        teardrop_projection: bool,
+    ) -> Result<ClearanceQuery, CommandError> {
+        let snapshot = self.snapshot().ok_or_else(|| CommandError::Unavailable("no project is open".into()))?;
+        let view = snapshot.board_view(target).ok_or_else(|| CommandError::NotFound("unknown board target".into()))?;
+        if teardrop_projection {
+            view.require_no_arcs().map_err(CommandError::Unavailable)?;
+        } else {
+            view.require_linear_copper().map_err(CommandError::Unavailable)?;
+        }
+        let rules = view.resolve_rules(overrides)?;
+        let geometry = self.clearance_cache.try_lock().ok().and_then(|cache| {
+            cache.as_ref().filter(|c| c.target == target && Weak::ptr_eq(&c.snapshot, &Arc::downgrade(&snapshot))).map(|c| c.geometry.clone())
+        });
+        let geometry = geometry.unwrap_or_else(|| {
+            let geometry = Arc::new(BoardGeometry::new(view));
+            if let Ok(mut cache) = self.clearance_cache.try_lock() {
+                *cache = Some(Cached { snapshot: Arc::downgrade(&snapshot), target, geometry: geometry.clone() });
+            }
+            geometry
+        });
+        ClearanceQuery::from_geometry(
+            &super::work::Source {
+                fill_authority: snapshot.fill_authority(),
+                snapshot,
+                session: self.clearance_identity.clone(),
+                target,
+                opening: self.history_root_revision(),
+                revision: self.revision(),
+                effective: rules,
+            },
+            geometry,
+        )
+    }
+}
+
+impl ClearanceQuery {
+    /// Resolve policy over prepared contacts, preserving the source's session and board authority.
+    fn from_geometry(source: &super::work::Source, geometry: Arc<BoardGeometry>) -> Result<Self, CommandError> {
+        let view = source.snapshot.board_view(source.target).ok_or_else(|| CommandError::Unavailable("Board unavailable".into()))?;
+        let rules = source.effective.clone();
+        let copper_layers = view.layers().into_iter().filter(|l| l.purpose == super::setup::LayerPurpose::Copper).map(|l| l.id).collect();
+        let _ = geometry.index();
+        let net_rules = super::class_rules::NetRules::new(view, rules.clone())?;
+        let class_rules = net_rules.as_ref().map(|rules| rules.capture(view, &geometry)).transpose()?.map(Arc::new);
+        let clearance_nm = class_rules.as_ref().map_or(rules.values.clearance_nm, |context| context.max_clearance(rules.values.clearance_nm));
+        Ok(Self {
+            authority: Authority {
+                snapshot: source.snapshot.clone(),
+                fill_authority: source.fill_authority.clone(),
+                session: source.session.clone(),
+                target: source.target,
+                opening: source.opening,
+                revision: source.revision,
+                clearance_nm,
+                rules,
+                class_rules,
+            },
+            geometry,
+            trace_chains: std::sync::Mutex::new(super::track::chains::Cache::default()),
+            copper_layers,
+            net_rules,
+        })
+    }
+
+    /// Build a disposable contour projection with caller-preserved source intent/islands.
+    /// The source authority stays unchanged; this grants no transaction or connectivity proof.
+    /// Routing overlays and final compound validation share ordinary exact query predicates.
+    pub(super) fn with_objects(&self, items: Vec<Object>) -> Result<Self, CommandError> {
+        let source = super::work::Source {
+            snapshot: self.authority.snapshot.clone(),
+            fill_authority: self.authority.fill_authority.clone(),
+            session: self.authority.session.clone(),
+            target: self.authority.target,
+            opening: self.authority.opening,
+            revision: self.authority.revision,
+            effective: self.authority.rules.clone(),
+        };
+        Self::from_geometry(&source, Arc::new(BoardGeometry { items, lands: Vec::new(), members: Vec::new(), index: OnceLock::new() }))
+    }
+
+    /// Share immutable inputs with a topology continuation without retaining the
+    /// cache that owns it. This avoids a query/future reference cycle on cancellation.
+    pub(super) fn chain_source(&self) -> Self {
+        Self {
+            authority: self.authority.clone(),
+            geometry: self.geometry.clone(),
+            copper_layers: self.copper_layers.clone(),
+            net_rules: self.net_rules.clone(),
+            trace_chains: std::sync::Mutex::new(super::track::chains::Cache::default()),
+        }
+    }
+
+    /// Captured source, opening, board, revision and effective rule.
+    pub fn authority(&self) -> &Authority {
+        &self.authority
+    }
+    /// Stable pad/track/via order within this snapshot. Indices expire with this authority.
+    pub fn objects(&self) -> &[Object] {
+        &self.geometry.items
+    }
+    /// Evaluate conservative sweep candidates on shared layers. Same-island clearance stays
+    /// suppressed, while contact between conflicting intended memberships remains observable.
+    pub fn pairs(&self) -> Results {
+        let mut decisions: Vec<_> = if self.authority.class_rules.is_none() {
+            self.geometry.pairs(self.authority.clearance_nm).collect()
+        } else {
+            self.geometry
+                .candidate_pairs(self.authority.clearance_nm)
+                .filter_map(|(i, j)| self.geometry.evaluate(i, j, self.pair_clearance(i, j)))
+                .collect()
+        };
+        decisions.sort_by_key(|d| (d.first, d.second));
+        Results { authority: self.authority.clone(), decisions, probe_rules: None }
+    }
+    /// Exhaustively evaluate all shared-layer pairs, without spatial pruning. Later indexes can
+    /// compare their violating/contact pairs against this deliberately simple reference.
+    pub fn exhaustive_pairs(&self) -> Results {
+        let mut decisions = Vec::new();
+        for i in 0..self.geometry.items.len() {
+            for j in i + 1..self.geometry.items.len() {
+                if let Some(decision) = self.geometry.evaluate(i, j, self.pair_clearance(i, j)) {
+                    decisions.push(decision);
+                }
+            }
+        }
+        Results { authority: self.authority.clone(), decisions, probe_rules: None }
+    }
+    /// Exhaustively evaluate all shared-layer pairs involving the supplied object indices,
+    /// retaining only contact or clearance findings. Bounds memory for large boards where
+    /// `exhaustive_pairs` would materialize O(n^2) non-violating decisions.
+    pub fn exhaustive_findings_for(&self, indices: &[usize]) -> Results {
+        let mut selected = BTreeSet::new();
+        for &index in indices {
+            if index < self.geometry.items.len() {
+                selected.insert(index);
+            }
+        }
+        let mut decisions = Vec::new();
+        for &index in &selected {
+            for other in 0..self.geometry.items.len() {
+                if other == index || (other < index && selected.contains(&other)) {
+                    continue;
+                }
+                let (first, second) = if index < other { (index, other) } else { (other, index) };
+                if let Some(decision) = self.geometry.evaluate(first, second, self.pair_clearance(first, second))
+                    && (decision.touches || decision.clearance_violation)
+                {
+                    decisions.push(decision);
+                }
+            }
+        }
+        decisions.sort_by_key(|d| (d.first, d.second));
+        Results { authority: self.authority.clone(), decisions, probe_rules: None }
+    }
+    /// Use independent object requirements for the narrow phase, retaining baseline behavior
+    /// without constructing class metadata when the snapshot has no physical assignments.
+    fn pair_clearance(&self, left: usize, right: usize) -> i64 {
+        self.authority
+            .class_rules
+            .as_ref()
+            .map_or(self.authority.rules.values.clearance_nm, |rules| rules.clearance(Some(left), right, self.authority.rules.values.clearance_nm))
+    }
+    /// Resolve a disposable membership set against this exact captured source and rule request.
+    fn probe_policy(&self, members: &[usize]) -> Result<Option<super::class_rules::Applied>, CommandError> {
+        self.net_rules.as_ref().map(|rules| rules.resolve(&self.authority.snapshot, members)).transpose().map(Option::flatten)
+    }
+    /// Probe and obstacle keep separate class preferences; only their spacing requirements combine.
+    pub(super) fn membership_clearance(&self, left: &[usize], right: &[usize]) -> i64 {
+        self.net_rules.as_ref().map_or(self.authority.rules.values.clearance_nm, |rules| {
+            crate::net_classes::pair_clearance(rules.clearance(left), rules.clearance(right))
+        })
+    }
+    /// Enumerate conservative obstacle indices for a contour on explicit copper layers.
+    /// Equality is retained so tangency participates in zero-clearance contact checks.
+    pub fn candidates(&self, contour: &Contour, layers: &[Uuid]) -> Result<Vec<usize>, CommandError> {
+        self.validate_layers(layers)?;
+        let mut ids = self.geometry.index().candidates(contour.bounds(), self.authority.clearance_nm as f64, layers);
+        ids.retain(|i| share_layers(layers, &self.geometry.items[*i].layers));
+        Ok(ids)
+    }
+    /// Reject absent, technical or foreign layers before any overlay/query state changes.
+    pub(super) fn validate_layers(&self, layers: &[Uuid]) -> Result<(), CommandError> {
+        if layers.is_empty() || layers.iter().any(|id| !self.copper_layers.contains(id)) {
+            return Err(CommandError::InvalidParams("explicit copper layers of the query board are required".into()));
+        }
+        Ok(())
+    }
+    /// Evaluate a disposable contour using an existing source object's intended membership, or
+    /// unknown membership when absent. `intended_from` is an index from this query, never a saved
+    /// net ID. The source object is replaced by the probe and excluded from obstacle results.
+    /// Contacted memberships are combined before evaluation, so even an initially unknown
+    /// probe bridging two intended nets reports a short at zero clearance. No physical island
+    /// exemption applies to a moved/new probe; every contact is retested.
+    pub fn probe(&self, contour: &Contour, layers: &[Uuid], intended_from: Option<usize>) -> Result<Results, CommandError> {
+        let nets = match intended_from {
+            Some(index) => {
+                &self.geometry.items.get(index).ok_or_else(|| CommandError::NotFound("unknown source copper object".into()))?.intended_nets[..]
+            }
+            None => &[],
+        };
+        self.probe_membership(contour, layers, nets, intended_from)
+    }
+
+    /// Evaluate a route leg with the complete connected route's intended memberships. The
+    /// optional replaced source retains the public single-contour probe's exclusion behavior;
+    /// a new route passes none so every existing contact is checked.
+    pub(super) fn probe_membership(
+        &self,
+        contour: &Contour,
+        layers: &[Uuid],
+        nets: &[usize],
+        replaced: Option<usize>,
+    ) -> Result<Results, CommandError> {
+        self.probe_membership_excluding(contour, layers, nets, |index| Some(index) == replaced)
+    }
+
+    /// Remove absent originals before collecting contacted nets as well as before testing gaps.
+    pub(super) fn probe_membership_excluding(
+        &self,
+        contour: &Contour,
+        layers: &[Uuid],
+        nets: &[usize],
+        excluded: impl Fn(usize) -> bool,
+    ) -> Result<Results, CommandError> {
+        let candidates = self.candidates(contour, layers)?.into_iter().filter(|i| !excluded(*i));
+        self.probe_candidates(contour, nets, candidates)
+    }
+
+    /// Evaluate broad-phase candidates already collected for this contour and layer set.
+    pub(super) fn probe_candidates(
+        &self,
+        contour: &Contour,
+        nets: &[usize],
+        candidates: impl Iterator<Item = usize>,
+    ) -> Result<Results, CommandError> {
+        let objects = candidates.map(|i| (i, &self.objects()[i]));
+        self.evaluate_probe(contour, nets, objects)
+    }
+
+    /// Evaluate stable candidate identities against the same exact rules for base and route overlays.
+    fn evaluate_probe<'a>(
+        &self,
+        contour: &Contour,
+        nets: &[usize],
+        objects: impl Iterator<Item = (usize, &'a Object)>,
+    ) -> Result<Results, CommandError> {
+        let gaps: Vec<_> = objects.map(|(i, object)| (i, object, contour.gap(&object.contour))).collect();
+        let connected: Vec<_> = nets
+            .iter()
+            .copied()
+            .chain(gaps.iter().filter(|(_, _, gap)| *gap <= 0.).flat_map(|(_, object, _)| object.intended_nets.iter().copied()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let decisions = gaps
+            .into_iter()
+            .map(|(index, item, gap)| {
+                let decision =
+                    decision(None, index, gap, &connected, &item.intended_nets, false, self.membership_clearance(&connected, &item.intended_nets));
+                if item.mechanical { decision.mechanical_clearance() } else { decision }
+            })
+            .collect();
+        Ok(Results { authority: self.authority.clone(), decisions, probe_rules: self.probe_policy(&connected)? })
+    }
+}
+
+/// Prepared snapshot geometry shared by the public captured query and DRC's immutable BoardView.
+pub(super) struct BoardGeometry {
+    pub(crate) items: Vec<Object>,
+    pub(super) lands: Vec<Land>,
+    pub(crate) members: Vec<Vec<usize>>,
+    index: OnceLock<Arc<index::Index>>,
+}
+
+// Used by the capacity regression to fail immediately if a doomed command starts
+// synchronous connectivity work. The guard applies only to that test thread.
+#[cfg(test)]
+thread_local! {
+    pub(in crate::board) static FORBID_SYNCHRONOUS_GEOMETRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl BoardGeometry {
+    /// Publish a lazily built immutable index without making another query wait for a builder.
+    /// Concurrent first queries may duplicate a bounded build; subsequent queries share one tree.
+    fn index(&self) -> Arc<index::Index> {
+        if let Some(index) = self.index.get() {
+            return index.clone();
+        }
+        let index = Arc::new(index::Index::new(&self.items));
+        let _ = self.index.set(index.clone());
+        self.index.get().cloned().unwrap_or(index)
+    }
+    /// Resolve supported contours and the complete intended membership of every routed island.
+    /// Keep legacy clearance islands separate from direct-pad contact traversal used for shorts.
+    pub(crate) fn new(view: BoardView<'_>) -> Self {
+        #[cfg(test)]
+        assert!(!FORBID_SYNCHRONOUS_GEOMETRY.get(), "an over-capacity command started synchronous board geometry");
+        let lands = lands(view);
+        let (copper, members) = islands(&lands, view.tracks(), view.vias());
+        Self::from_islands(view, lands, copper, members)
+    }
+
+    /// Complete contour/membership projection from already evaluated legacy copper islands.
+    pub(super) fn from_islands(view: BoardView<'_>, lands: Vec<Land>, copper: super::track::Copper, members: Vec<Vec<usize>>) -> Self {
+        let merged = with_pad_contacts(&lands, &copper, members.clone());
+        Self::from_contacts(view, lands, copper, members, merged)
+    }
+
+    /// Project memberships after a resumable caller has completed direct-pad contacts.
+    pub(super) fn from_contacts(
+        view: BoardView<'_>,
+        lands: Vec<Land>,
+        copper: super::track::Copper,
+        members: Vec<Vec<usize>>,
+        merged: Vec<Vec<usize>>,
+    ) -> Self {
+        let project = view.project();
+        let intent = project.board_intent_memberships();
+        let intrinsic = super::via_nets::node_membership(project, &lands, view.tracks().len(), view.vias(), &intent);
+        let names: Vec<Option<String>> = members
+            .iter()
+            .map(|nodes| {
+                let unresolved = nodes
+                    .iter()
+                    .filter_map(|n| n.checked_sub(lands.len() + view.tracks().len()).and_then(|i| view.vias().get(i)))
+                    .any(|v| v.net_assignment.is_some_and(|a| project.via_net_state(a) != "active"));
+                let nets: BTreeSet<_> = nodes.iter().filter_map(|n| intrinsic[*n]).collect();
+                if unresolved || nets.len() != 1 {
+                    return None;
+                }
+                intent.names.get(nets.first()?).cloned().or_else(|| nodes.iter().find_map(|n| lands.get(*n)?.net.clone()))
+            })
+            .collect();
+        let members = merged;
+        let mut node_nets = vec![Vec::new(); lands.len() + view.tracks().len() + view.vias().len()];
+        for nodes in &members {
+            let nets: Vec<_> = nodes.iter().filter_map(|node| intrinsic.get(*node).copied().flatten()).collect::<BTreeSet<_>>().into_iter().collect();
+            for &node in nodes {
+                node_nets[node] = nets.clone();
+            }
+        }
+        let mut items = Vec::new();
+        for (index, land) in lands.iter().enumerate() {
+            let island = copper.pads[&land.key];
+            let at = Point { x_nm: land.corners.iter().map(|p| p.x_nm).sum::<i64>() / 4, y_nm: land.corners.iter().map(|p| p.y_nm).sum::<i64>() / 4 };
+            items.push(Object {
+                name: format!("{}:{}", land.key.0, land.key.1),
+                kind: ObjectKind::Pad,
+                contour: land.contour(),
+                layers: land.layers.clone(),
+                island,
+                intended_nets: intrinsic[index].map(|net| vec![net]).unwrap_or_else(|| node_nets[index].clone()),
+                net: land.net.clone().or_else(|| names[island].clone()),
+                mechanical: false,
+                at,
+            });
+        }
+        for (index, track) in view.tracks().iter().enumerate() {
+            let island = copper.tracks[&track.id];
+            items.push(Object {
+                name: track.id.to_string(),
+                kind: ObjectKind::Track,
+                contour: Contour::capsule(track.start, track.end, track.width_nm as f64 / 2.),
+                layers: vec![track.layer],
+                island,
+                intended_nets: node_nets[lands.len() + index].clone(),
+                net: names[island].clone(),
+                mechanical: false,
+                at: Point { x_nm: track.start.x_nm / 2 + track.end.x_nm / 2, y_nm: track.start.y_nm / 2 + track.end.y_nm / 2 },
+            });
+        }
+        let layers: Vec<_> = view.layers().into_iter().filter(|l| l.purpose == super::setup::LayerPurpose::Copper).map(|l| l.id).collect();
+        for (index, via) in view.vias().iter().enumerate() {
+            let island = copper.vias[&via.id];
+            items.push(Object {
+                name: via.id.to_string(),
+                kind: ObjectKind::Via,
+                contour: Contour::capsule(via.at, via.at, via.diameter_nm as f64 / 2.),
+                layers: layers.clone(),
+                island,
+                intended_nets: node_nets[lands.len() + view.tracks().len() + index].clone(),
+                net: names[island].clone(),
+                at: via.at,
+                mechanical: false,
+            });
+        }
+        // Preserve copper-node indexing for the shorts and rules consumers. Only boards with
+        // relevant definitions need a second walk over placements; this does not build views.
+        if project.board.definitions.values().any(|definition| !definition.non_plated_holes.is_empty()) {
+            for footprint in project.board.footprints() {
+                let Some(definition) = project.board.definition_for(footprint) else { continue };
+                for (index, hole) in footprint.non_plated_holes(definition).enumerate() {
+                    items.push(Object {
+                        name: format!("footprint-{}:npth:{}", footprint.id, index + 1),
+                        kind: ObjectKind::Other,
+                        contour: Contour::capsule(hole.center, hole.center, hole.diameter_nm as f64 / 2.),
+                        layers: layers.clone(),
+                        island: usize::MAX,
+                        intended_nets: Vec::new(),
+                        net: None,
+                        at: hole.center,
+                        mechanical: true,
+                    });
+                }
+            }
+        }
+        Self { items, lands, members, index: OnceLock::new() }
+    }
+    /// Stream conservative shared-layer bound candidates independently of narrow-phase tests.
+    /// Equality stays in the candidate set; neither names nor physical connectivity prune it.
+    fn candidate_pairs(&self, clearance_nm: i64) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let clearance = clearance_nm as f64;
+        let bounds: Vec<_> = self.items.iter().map(|item| item.contour.bounds()).collect();
+        let mut order: Vec<_> = (0..self.items.len()).collect();
+        order.sort_by(|a, b| bounds[*a][0].total_cmp(&bounds[*b][0]));
+        let (mut position, mut next) = (0, 1);
+        std::iter::from_fn(move || {
+            while position < order.len() {
+                if next >= order.len() {
+                    position += 1;
+                    next = position + 1;
+                    continue;
+                }
+                let (i, j) = (order[position], order[next]);
+                next += 1;
+                if bounds[j][0] > bounds[i][2] + clearance {
+                    position += 1;
+                    next = position + 1;
+                    continue;
+                }
+                if near_bounds(bounds[i], bounds[j], clearance) && share_layers(&self.items[i].layers, &self.items[j].layers) {
+                    return Some((i.min(j), i.max(j)));
+                }
+            }
+            None
+        })
+    }
+    /// Evaluate candidates without retaining an all-pairs intermediate table.
+    fn pairs(&self, clearance_nm: i64) -> impl Iterator<Item = Decision> + '_ {
+        self.candidate_pairs(clearance_nm).filter_map(move |(i, j)| self.evaluate(i, j, clearance_nm))
+    }
+    /// Build a conservative clearance cursor using the greatest applicable rule. Public
+    /// `pairs()` still returns its legacy AABB candidates, even when they do not violate.
+    pub(super) fn clearance_walk(&self, clearance_nm: i64, context: Option<&super::class_rules::Context>) -> PairWalk {
+        let maximum = context.map_or(clearance_nm, |context| context.max_clearance(clearance_nm));
+        PairWalk::new(self.items.iter().map(|item| &item.contour), maximum)
+    }
+
+    /// Apply the checker’s exemptions and exact spacing predicate to one canonical pair.
+    /// Only one equal, resolved intended net proves a same-net exemption; equal display names
+    /// do not exempt unresolved islands.
+    pub(super) fn clearance_decision(
+        &self,
+        i: usize,
+        j: usize,
+        clearance_nm: i64,
+        context: Option<&super::class_rules::Context>,
+    ) -> Option<Decision> {
+        let (a, b) = (&self.items[i], &self.items[j]);
+        if a.island == b.island || (a.intended_nets.len() == 1 && a.intended_nets == b.intended_nets) {
+            return None;
+        }
+        self.evaluate(i, j, context.map_or(clearance_nm, |context| context.clearance(Some(i), j, clearance_nm)))
+    }
+
+    /// Stream conservative candidates for synchronous DRC without retaining an all-pairs table.
+    pub(super) fn clearance_pairs<'a>(
+        &'a self,
+        clearance_nm: i64,
+        context: Option<&'a super::class_rules::Context>,
+    ) -> impl Iterator<Item = Decision> + 'a {
+        let mut walk = self.clearance_walk(clearance_nm, context);
+        std::iter::from_fn(move || {
+            loop {
+                match walk.step() {
+                    PairStep::Pending => (),
+                    PairStep::Done => return None,
+                    PairStep::Pair(i, j) => {
+                        if let Some(decision) = self.clearance_decision(i, j, clearance_nm, context) {
+                            return Some(decision);
+                        }
+                    }
+                }
+            }
+        })
+    }
+    /// Inspect only the local mechanical neighbors of an already resolved copper contour.
+    pub(super) fn mechanical_violation(&self, index: usize, clearance_nm: i64) -> bool {
+        let item = &self.items[index];
+        self.index().candidates(item.contour.bounds(), clearance_nm as f64, &item.layers).into_iter().any(|other| {
+            self.items[other].mechanical && self.evaluate(index, other, clearance_nm).is_some_and(|decision| decision.clearance_violation)
+        })
+    }
+
+    /// Evaluate shape separation independently of the candidate-enumeration strategy.
+    pub(super) fn evaluate(&self, i: usize, j: usize, clearance_nm: i64) -> Option<Decision> {
+        let (a, b) = (&self.items[i], &self.items[j]);
+        (share_layers(&a.layers, &b.layers) && !(a.mechanical && b.mechanical)).then(|| {
+            let decision = decision(Some(i), j, a.contour.gap(&b.contour), &a.intended_nets, &b.intended_nets, a.island == b.island, clearance_nm);
+            if a.mechanical || b.mechanical { decision.mechanical_clearance() } else { decision }
+        })
+    }
+}
+
+impl Decision {
+    /// A mechanical opening remains blocked on contact even at zero configured copper clearance.
+    /// Contact with an opening cannot be reported as electrical conflict.
+    fn mechanical_clearance(mut self) -> Self {
+        self.clearance_violation |= self.touches;
+        self.conflicting_nets = false;
+        self
+    }
+}
+
+/// Unknown membership never proves same-net clearance exemption. Conflicted islands retain all
+/// memberships for short decisions; even two equal conflicting sets are not one intended net.
+fn decision(first: Option<usize>, second: usize, gap_nm: f64, a: &[usize], b: &[usize], same_island: bool, clearance_nm: i64) -> Decision {
+    let same_net = a.len() == 1 && a == b;
+    let conflicting_nets = gap_nm <= 0. && a.first().or_else(|| b.first()).is_some_and(|first| a.iter().chain(b).any(|net| net != first));
+    Decision {
+        first,
+        second,
+        gap_nm,
+        touches: gap_nm <= 0.,
+        clearance_violation: !same_island && !same_net && gap_nm < clearance_nm as f64,
+        conflicting_nets,
+        clearance_nm,
+    }
+}
+
+/// Layer sets are explicit: an empty set never invents an all-layer copper span.
+fn share_layers(a: &[Uuid], b: &[Uuid]) -> bool {
+    a.iter().any(|layer| b.contains(layer))
+}
+
+/// Inclusive expanded AABB comparison. False positives are allowed; final predicates decide.
+fn near_bounds(a: [f64; 4], b: [f64; 4], clearance: f64) -> bool {
+    a[0] <= b[2] + clearance && b[0] <= a[2] + clearance && a[1] <= b[3] + clearance && b[1] <= a[3] + clearance
+}
+
+#[cfg(test)]
+mod tests;

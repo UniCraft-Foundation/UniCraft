@@ -1,0 +1,976 @@
+//! Immutable, board-addressed presentation and correspondence over the native model.
+
+use crate::{Project, schematic::Point, selection::Selection};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, OnceLock, Weak},
+};
+use uuid::Uuid;
+
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static FOOTPRINT_GEOMETRY_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A board address distinguishes its project and physical board, independently of names,
+/// stackup identity and runtime opening. Legacy files have one deterministically addressed board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardTarget {
+    pub project: Uuid,
+    pub board: Uuid,
+}
+
+/// Derive the legacy board identity from a fixed domain and saved project UUID. This compatibility
+/// address survives no-op saves without silently migrating files; a future explicit board list
+/// must preserve it when migrating. It is not a rule for generating identities of additional boards.
+fn legacy_board_id(project: Uuid) -> Uuid {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"pcbcraft:legacy-board:1\0");
+    hash.update(project.as_bytes());
+    let digest = hash.finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    // UUID v8: application-defined identity with the standard variant.
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
+}
+
+/// Resolved board data scoped to an explicitly validated target, independent of the GUI.
+#[derive(Clone, Copy)]
+pub struct BoardView<'a> {
+    project: &'a Project,
+    pub target: BoardTarget,
+}
+
+/// Physical copper membership resolved by the engine. Unconfigured boards retain their
+/// explicit compatibility binding instead of inventing a stackup or layer identities.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CopperLayers {
+    Unconfigured { binding: super::definition::CopperBinding },
+    Resolved { binding: super::definition::CopperBinding, layers: Vec<Uuid> },
+}
+
+impl CopperLayers {
+    /// Resolve library copper binding in physical stack order. Mounting-side lands use the
+    /// front copper of a top-side placement and the back copper of a bottom-side one;
+    /// all-copper lands span the stack.
+    pub(crate) fn resolve(setup: Option<&super::setup::BoardSetup>, binding: super::definition::CopperBinding, bottom: bool) -> Self {
+        use super::{
+            definition::CopperBinding,
+            setup::{Side, Stratum},
+        };
+        let Some(setup) = setup else { return Self::Unconfigured { binding } };
+        let layers = setup
+            .stackup()
+            .strata
+            .iter()
+            .filter_map(|stratum| {
+                let Stratum::Copper { layer, .. } = stratum else { return None };
+                let side = if bottom { Side::Back } else { Side::Front };
+                (binding == CopperBinding::AllCopper || setup.layers().iter().any(|record| record.id == *layer && record.side == Some(side)))
+                    .then_some(*layer)
+            })
+            .collect();
+        Self::Resolved { binding, layers }
+    }
+}
+
+/// A resolved pad in board nanometers. Physical lands carry rotated bounds and contours; legacy markers
+/// explicitly retain no shape and cannot be treated as manufactured pad geometry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PadView {
+    pub number: String,
+    pub center: Point,
+    /// Land bounding corners in board coordinates; None denotes a legacy center-only marker.
+    pub copper: Option<[Point; 4]>,
+    /// Authored land width and height before rotation; zero for a legacy marker.
+    pub size_nm: (i64, i64),
+    /// None denotes a marker with no physical copper. Configured memberships contain layer UUIDs.
+    pub copper_layers: Option<CopperLayers>,
+    pub shape: super::definition::PadShape,
+    pub corner_radius_nm: i64,
+    pub drill_nm: Option<i64>,
+    /// Finished plated slot resolved after placement mirroring and rotation.
+    pub plated_slot: Option<super::slot::ResolvedPlatedSlot>,
+    pub through_hole: bool,
+    /// Snapshot-local connectivity label, matching Net Inspector; not a persisted net identity.
+    pub net: Option<String>,
+}
+
+impl PadView {
+    /// Test actual copper, including rotated round/oval/rounded corners. Legacy markers
+    /// have no physical land and are inspected separately by their displayed center.
+    /// Queries outside supported board coordinates return false.
+    pub fn contains_point(&self, at: Point) -> bool {
+        crate::wire::valid_point(&at)
+            && self.copper.is_some_and(|corners| {
+                super::geometry::Contour::pad(self.center, corners, self.shape, self.corner_radius_nm, self.size_nm).overlaps_segment(at, at, 0.)
+            })
+    }
+}
+
+/// A technical footprint rectangle resolved independently of copper visibility and layer ownership.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphicView {
+    pub purpose: super::definition::GraphicPurpose,
+    /// The board side whose technical layer holds this graphic: the placement's side.
+    pub side: super::setup::Side,
+    pub points: Vec<Point>,
+    pub stroke_nm: Option<i64>,
+    pub closed: bool,
+    /// The closed points trace straight-edged authored geometry (a rectangle or closed polyline)
+    /// up to nearest-nanometer rotation, rather than a polygonized curve, an open path or text.
+    /// Area checks may decide exactly only from such paths and must treat others conservatively.
+    pub exact: bool,
+    /// This path belongs to the generated reference text rather than fixed footprint artwork.
+    pub reference: bool,
+}
+
+/// One disposable board presentation cache shared by history and sheet projections. Changing
+/// either immutable input replaces its slots, so history cannot retain a cache per revision.
+/// A worker holding an older slot can finish independently without publishing into a newer slot.
+#[derive(Debug, Default)]
+pub(crate) struct GraphicsCache {
+    board: Weak<super::Board>,
+    components: Weak<BTreeMap<u64, crate::PartInstance>>,
+    slots: BTreeMap<u64, Arc<OnceLock<Vec<GraphicView>>>>,
+}
+
+impl GraphicsCache {
+    /// Capture a per-placement slot under the short cache lock; expensive path generation runs
+    /// after releasing that lock. Weak keys keep allocation identity without retaining history.
+    fn slot(&mut self, project: &Project, id: u64) -> Arc<OnceLock<Vec<GraphicView>>> {
+        if self.board.as_ptr() != Arc::as_ptr(&project.board) || self.components.as_ptr() != Arc::as_ptr(&project.components) {
+            self.board = Arc::downgrade(&project.board);
+            self.components = Arc::downgrade(&project.components);
+            self.slots.clear();
+        }
+        self.slots.entry(id).or_default().clone()
+    }
+}
+
+/// A placement resolved in one addressed board, including its logical component association.
+#[derive(Clone, Debug)]
+pub struct FootprintView<'a> {
+    pub board: BoardTarget,
+    pub id: String,
+    pub component: String,
+    pub reference: std::borrow::Cow<'a, str>,
+    /// Presentation value; typed primary quantities use SI prefixes.
+    pub value: std::borrow::Cow<'a, str>,
+    pub definition: std::borrow::Cow<'a, str>,
+    pub position: Point,
+    /// Counterclockwise whole degrees around the footprint origin, from 0 through 359.
+    pub rotation: u16,
+    pub pads: Vec<PadView>,
+    /// Circular through openings in board coordinates, with no copper or net membership.
+    pub non_plated_holes: Vec<super::definition::CircularNpth>,
+    pub graphics: Vec<GraphicView>,
+    /// Use generated silk rather than an editor-only label. A definition-owned reference
+    /// retains this mode while hidden; definitions without one require explicitly enabled local ink.
+    pub physical_reference: bool,
+    /// Additional local displacement from the library reference default, before rotation or side mirroring.
+    pub reference_offset: Point,
+    /// Sparse local print overrides, retained independently of the component's reference.
+    pub reference_text: Option<super::reference::Text>,
+    /// Effective font, words and print dimensions after resolving defaults and local overrides.
+    pub reference_appearance: super::reference::Resolved,
+    /// The accepted source was removed from the schematic; physical removal is pending.
+    pub pending_removal: bool,
+    /// Placed on the bottom side, mirrored and on the back layers.
+    pub bottom: bool,
+    /// Board-local lock intent. This storage foundation does not yet enforce manipulation protection.
+    pub locked: bool,
+}
+
+impl FootprintView<'_> {
+    /// Retain a resolved display snapshot without borrowing its source project.
+    pub fn into_owned(self) -> FootprintView<'static> {
+        FootprintView {
+            reference: self.reference.into_owned().into(),
+            value: self.value.into_owned().into(),
+            definition: self.definition.into_owned().into(),
+            ..self
+        }
+    }
+}
+
+impl Project {
+    /// Enumerate available boards in document order. The legacy representation has one board;
+    /// callers should retain its target rather than infer identity from list position or name.
+    pub fn boards(&self) -> impl Iterator<Item = BoardView<'_>> {
+        self.board_target().map(|target| BoardView { project: self, target }).into_iter()
+    }
+
+    /// Resolve the sole registered board, retaining legacy compatibility identity on old files.
+    /// Schematic-only projects return no target and never synthesize a physical owner.
+    pub fn board_target(&self) -> Option<BoardTarget> {
+        let board = match &self.board.ownership {
+            super::identity::Ownership::Legacy => legacy_board_id(self.id),
+            super::identity::Ownership::Explicit(Some(registration)) => registration.id,
+            super::identity::Ownership::Explicit(None) => return None,
+        };
+        Some(BoardTarget { project: self.id, board })
+    }
+
+    /// Resolve exactly this board in this project; unknown or foreign targets never fall back.
+    pub fn board_view(&self, target: BoardTarget) -> Option<BoardView<'_>> {
+        self.boards().find(|board| board.target == target)
+    }
+
+    /// Validate an explicit board ID, retaining the legacy single-board default on omission.
+    pub fn resolve_board(&self, id: Option<&str>) -> Result<BoardTarget, crate::CommandError> {
+        let default = self.board_target().ok_or_else(|| crate::CommandError::Unavailable("no physical board exists; create a board first".into()))?;
+        match id {
+            None => Ok(default),
+            Some(id) if id == default.board.to_string() => Ok(default),
+            Some(_) => Err(crate::CommandError::NotFound("unknown board ID".to_owned())),
+        }
+    }
+}
+
+impl<'a> BoardView<'a> {
+    /// Existing placements without accepted history need explicit adoption before
+    /// reviewed updates. Fresh empty boards and already initialized boards do not.
+    pub fn needs_update_initialization(self) -> bool {
+        self.project.board.baseline.is_none() && !self.project.board.footprints().is_empty()
+    }
+
+    /// Access the resolved owner for board-local projections within the engine.
+    pub(crate) fn project(self) -> &'a Project {
+        self.project
+    }
+    /// Display name of the addressed board; identity never depends on this label.
+    pub fn name(self) -> &'a str {
+        match &self.project.board.ownership {
+            super::identity::Ownership::Explicit(Some(registration)) => &registration.name,
+            _ => "Board",
+        }
+    }
+
+    /// The addressed physical board's setup, including local layers and material definitions.
+    pub fn setup(self) -> Option<&'a super::setup::BoardSetup> {
+        self.project.board.setup.as_ref()
+    }
+
+    /// Clone an existing setup or build a disposable initial draft with the requested copper
+    /// count and retained drawing-layer IDs. New IDs may fail to allocate; no document changes.
+    pub fn setup_draft(self, copper_layers: u64) -> Result<super::setup::BoardSetup, crate::CommandError> {
+        match self.setup() {
+            Some(setup) => Ok(setup.clone()),
+            None => super::setup::BoardSetup::initial(&self.project.board, copper_layers),
+        }
+    }
+
+    /// The addressed board's authored physical boundary; absent boards have no inferred edge.
+    pub fn outline(self) -> Option<super::outline::Outline> {
+        self.project.board.outline
+    }
+
+    /// Effective physical silkscreen dimensions; an untouched legacy board uses explicit defaults.
+    pub fn silkscreen(self) -> super::silkscreen::Settings {
+        self.project.board.silkscreen.unwrap_or_default()
+    }
+
+    /// Enumerate authored placement IDs in board order without resolving pads, net names or
+    /// technical graphics. Pending-removal placements retain their IDs until an authored edit.
+    pub fn footprint_ids(self) -> impl ExactSizeIterator<Item = String> + 'a {
+        self.project.board.footprints().iter().map(|footprint| format!("footprint-{}", footprint.id))
+    }
+
+    /// Read the stored lock of a canonical placement without resolving geometry or net membership.
+    /// Unknown IDs and noncanonical aliases return `None`.
+    pub fn footprint_locked(self, id: &str) -> Option<bool> {
+        self.placement(id).map(|footprint| footprint.locked)
+    }
+
+    /// Resolve one canonical placement ID, generating geometry only for that placement.
+    /// Unknown IDs, other object kinds and noncanonical numeric aliases return `None`.
+    pub fn footprint(self, id: &str) -> Option<FootprintView<'a>> {
+        self.resolve_footprints(self.placement(id).into_iter()).next()
+    }
+
+    /// Resolve canonical selected IDs in their set order, omitting unknown or unresolved IDs.
+    /// The selection shares one accepted-net index instead of rebuilding it per placement.
+    pub fn footprints_for_ids<'s>(self, ids: &'s BTreeSet<String>) -> impl Iterator<Item = FootprintView<'a>> + 's
+    where
+        'a: 's,
+    {
+        self.resolve_footprints(ids.iter().filter_map(move |id| self.placement(id)))
+    }
+
+    /// Resolve placements lazily without assuming starter-definition geometry. Each view
+    /// includes the placement's stored `locked` flag, not an edit-permission decision.
+    /// Accepted terminal membership is indexed once per traversal from this snapshot.
+    pub fn footprints(self) -> impl Iterator<Item = FootprintView<'a>> {
+        self.footprints_range(0, usize::MAX)
+    }
+
+    /// Resolve a bounded placement range without constructing skipped footprint graphics.
+    /// A resumable checker retains its stable range under one immutable snapshot.
+    pub(super) fn footprints_range(self, start: usize, count: usize) -> impl Iterator<Item = FootprintView<'a>> {
+        self.resolve_footprints(self.project.board.footprints().iter().skip(start).take(count))
+    }
+
+    /// Find a canonical placement without resolving geometry or accepted-net membership.
+    pub(super) fn placement(self, id: &str) -> Option<&'a super::Footprint> {
+        let ordinal = crate::schematic::wiring::parse_id(id, "footprint-")?;
+        if id != format!("footprint-{ordinal}") {
+            return None;
+        }
+        self.project.board.placement(ordinal)
+    }
+
+    /// Resolve only supplied placements against one immutable accepted-net index. Empty or
+    /// entirely unknown selections do no index work; missing logical/history records are omitted.
+    fn resolve_footprints<'s>(self, placements: impl Iterator<Item = &'a super::Footprint> + 's) -> impl Iterator<Item = FootprintView<'a>> + 's
+    where
+        'a: 's,
+    {
+        let mut placements = placements.peekable();
+        let accepted = placements.peek().and(self.project.board.baseline.as_ref()).map(|baseline| (baseline, baseline.terminal_net_index()));
+        placements.filter_map(move |footprint| {
+            #[cfg(test)]
+            super::PLACEMENT_GEOMETRY_VISITS.set(super::PLACEMENT_GEOMETRY_VISITS.get() + 1);
+            let component = self.project.components.get(&footprint.component);
+            let historical = self.project.board.baseline.as_ref().and_then(|baseline| baseline.components.get(&footprint.component));
+            let reference = component.map(|component| component.reference()).or_else(|| historical.map(|component| component.reference.as_str()))?;
+            let value = component.map(|component| component.display_value()).or_else(|| historical.map(|part| part.display_value()))?;
+            let definition = self.project.board.definition_for(footprint);
+            let pins = footprint.terminals_by_pad();
+            let live = accepted.is_none().then(|| self.project.first_component_terminals(footprint.component));
+            #[cfg(test)]
+            FOOTPRINT_GEOMETRY_RESOLUTIONS.with(|count| count.set(count.get() + 1));
+            Some(FootprintView {
+                board: self.target,
+                id: format!("footprint-{}", footprint.id),
+                component: format!("component-{}", footprint.component),
+                reference: reference.into(),
+                value,
+                definition: footprint.definition.as_str().into(),
+                position: Point { x_nm: footprint.x_nm, y_nm: footprint.y_nm },
+                rotation: footprint.rotation,
+                pads: footprint
+                    .projected_pads(definition)
+                    .map(|(pad, center, physical)| {
+                        let copper = physical.map(|p| rectangle_points(footprint, p.center, p.width_nm, p.height_nm, p.rotation));
+                        let net = pins.get(pad.as_str()).and_then(|&pin| {
+                            if let Some((baseline, index)) = &accepted {
+                                index.get(&(footprint.component, pin)).and_then(|index| baseline.net_name(*index))
+                            } else {
+                                live.as_ref()?.get(pin).and_then(|&terminal| net_label(self.project, terminal))
+                            }
+                        });
+                        PadView {
+                            number: pad.as_str().to_owned(),
+                            center,
+                            copper,
+                            size_nm: physical.map_or((0, 0), |p| (p.width_nm, p.height_nm)),
+                            copper_layers: physical.map(|pad| CopperLayers::resolve(self.setup(), pad.copper, footprint.bottom)),
+                            shape: physical.map_or(super::definition::PadShape::Rectangle, |p| p.shape),
+                            corner_radius_nm: physical.map_or(0, |p| p.corner_radius_nm),
+                            drill_nm: physical.and_then(|p| p.drill_nm),
+                            plated_slot: physical
+                                .and_then(|p| p.plated_slot)
+                                .and_then(|slot| slot.resolve(center, footprint.rotation, footprint.bottom)),
+                            through_hole: physical.is_some_and(|p| p.copper == super::definition::CopperBinding::AllCopper),
+                            net,
+                        }
+                    })
+                    .collect(),
+                non_plated_holes: self.project.board.definition_for(footprint).into_iter().flat_map(|d| footprint.non_plated_holes(d)).collect(),
+                graphics: graphics(self.project, footprint, reference),
+                physical_reference: definition
+                    .is_some_and(|d| d.reference.is_some() || footprint.reference_text.as_ref().is_some_and(|text| text.visible == Some(true))),
+                reference_offset: footprint.reference_offset.unwrap_or(super::DEFAULT_REFERENCE_OFFSET),
+                reference_text: footprint.reference_text.clone(),
+                reference_appearance: super::reference::Resolved::new(definition, reference, self.silkscreen(), footprint.reference_text.as_ref()),
+                pending_removal: !self.project.component_is_board_eligible(footprint.component),
+                bottom: footprint.bottom,
+                locked: footprint.locked,
+            })
+        })
+    }
+
+    /// Inspect the same names used by physical pads and copper, with aliases and typed
+    /// membership kept separate from presentation. Accepted history never follows pending edits.
+    pub fn inspect_netlist(self) -> serde_json::Value {
+        if let Some(baseline) = &self.project.board.baseline {
+            serde_json::json!({"basis":"accepted", "source":baseline.source, "names_pending":self.net_names_pending(),
+                "nets":baseline.nets.iter().enumerate().map(|(index,net)|serde_json::json!({
+                    "name":baseline.net_name(index),"names":net.names,"terminals":net.terminals
+                })).collect::<Vec<_>>()})
+        } else {
+            let mut netlist = self.project.electrical_connectivity().inspect();
+            netlist["basis"] = serde_json::json!("schematic");
+            netlist["names_pending"] = serde_json::json!(false);
+            netlist
+        }
+    }
+
+    /// Whether current schematic membership or its readable names differ from accepted nets.
+    /// This read never accepts an update. Missing sources and split/merged groups stay pending.
+    pub fn net_names_pending(self) -> bool {
+        let Some(baseline) = &self.project.board.baseline else { return false };
+        let graph = self.project.electrical_connectivity();
+        let symbols: std::collections::BTreeMap<_, _> = self.project.all_symbols().map(|s| (s.ordinal, s.component)).collect();
+        let current: Vec<std::collections::BTreeSet<_>> = graph
+            .nets
+            .iter()
+            .map(|pins| {
+                pins.iter()
+                    .filter_map(|pin| {
+                        let component = *symbols.get(&pin.symbol)?;
+                        self.project
+                            .component_is_board_eligible(component)
+                            .then(|| super::update::TerminalKey { component, terminal: pin.number().into() })
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut accepted_groups = std::collections::BTreeSet::new();
+        for (index, net) in baseline.nets.iter().enumerate() {
+            let expected: std::collections::BTreeSet<_> = net.terminals.iter().cloned().collect();
+            let Some(first) = net.terminals.first() else { return true };
+            let source = self.project.component_terminal(first.component, &first.terminal).and_then(|pin| graph.net_index_for(pin));
+            if let Some(source) = source {
+                if current[source] != expected || baseline.net_name(index).as_deref() != Some(graph.net_name(source).as_str()) {
+                    return true;
+                }
+                accepted_groups.insert(source);
+            } else if net.terminals.len() == 1 {
+                let Some(_component) =
+                    self.project.components.get(&first.component).filter(|_| self.project.component_is_board_eligible(first.component))
+                else {
+                    return true;
+                };
+                if !net.names.is_empty() || baseline.net_name(index).as_deref() != Some("Unconnected") {
+                    return true;
+                }
+            } else {
+                return true;
+            }
+        }
+        current.iter().enumerate().any(|(index, terminals)| {
+            !accepted_groups.contains(&index) && (terminals.len() >= 2 || !terminals.is_empty() && !graph.net_names(index).is_empty())
+        })
+    }
+
+    /// Project a disposable reference move through the same silk clipping and transform as export.
+    /// The view must belong to this board. Editor-only legacy labels have no physical paths.
+    pub fn reference_preview(self, view: &FootprintView<'_>, offset: Point) -> Vec<GraphicView> {
+        let Some(id) = crate::schematic::wiring::parse_id(&view.id, "footprint-").filter(|_| view.board == self.target) else { return Vec::new() };
+        let placements = self.project.board.footprints();
+        let Ok(index) = placements.binary_search_by_key(&id, |footprint| footprint.id) else { return Vec::new() };
+        let mut placement = placements[index].clone();
+        placement.reference_text = view.reference_text.clone();
+        reference_graphics(self.project, &placement, &view.reference, offset)
+    }
+
+    /// Project schematic component selection into this board's placement IDs. Wires and missing
+    /// assignments produce no match; reference text and matching object ordinals are not links.
+    pub fn footprints_for_selection(self, selection: &Selection) -> BTreeSet<String> {
+        let components: BTreeSet<_> =
+            self.project.all_symbols().filter(|symbol| selection.symbols.contains(&symbol.id())).map(|symbol| symbol.component).collect();
+        self.footprints_for_parts(&components)
+    }
+
+    /// Project part instance ordinals to actual placements, including placements pending removal.
+    /// Proposed or accepted-but-unplaced packages have no physical address to highlight.
+    pub fn footprints_for_parts(self, components: &BTreeSet<u64>) -> BTreeSet<String> {
+        let board = &self.project.board;
+        components
+            .iter()
+            .filter_map(|part| board.by_component.get(part).and_then(|&index| board.footprints().get(index)))
+            .map(|footprint| format!("footprint-{}", footprint.id))
+            .collect()
+    }
+
+    /// Resolve just the owner of a reported placement, without building graphics or net indexes.
+    pub fn footprint_part(self, id: &str) -> Option<u64> {
+        Some(self.placement(id)?.component)
+    }
+
+    /// Look up a placement anchor, without building geometry or accepted-net indexes.
+    pub fn footprint_anchor(self, id: &str) -> Option<Point> {
+        let footprint = self.placement(id)?;
+        Some(Point { x_nm: footprint.x_nm, y_nm: footprint.y_nm })
+    }
+
+    /// Resolve selected placements through their shared components and the part/unit index.
+    /// Unrelated board placements and schematic symbols are not visited. The result is a
+    /// highlight suggestion, not authorization to edit those schematic units.
+    pub fn selection_for_footprints(self, footprints: &BTreeSet<String>) -> Selection {
+        let placements = self.project.board.footprints();
+        let components: BTreeSet<_> = footprints
+            .iter()
+            .filter_map(|id| crate::schematic::wiring::parse_id(id, "footprint-"))
+            .filter_map(|id| placements.binary_search_by_key(&id, |footprint| footprint.id).ok())
+            .map(|index| placements[index].component)
+            .collect();
+        let symbols = components
+            .into_iter()
+            .flat_map(|component| {
+                self.project
+                    .units
+                    .range((component, String::new())..)
+                    .take_while(move |((owner, _), _)| *owner == component)
+                    .map(|(_, &id)| crate::schematic::symbol_id(id))
+            })
+            .collect();
+        Selection { symbols, ..Selection::default() }
+    }
+
+    /// Iterate placed units with their sheet in project order, without projecting or cloning
+    /// a new project for each sheet. Native editing caps the total at 4,096 symbols; the
+    /// document decoder caps each sheet at 4,096 and admits at most 64 sheets.
+    pub fn sheet_symbols(self) -> impl Iterator<Item = (crate::SheetTarget, u64, &'a crate::SymbolPlacement)> + 'a {
+        self.project.sheets.iter().flat_map(move |sheet| {
+            let target = crate::SheetTarget { project: self.project.id(), sheet: sheet.sheet_id };
+            sheet.symbols.iter().map(move |unit| (target, unit.component, unit))
+        })
+    }
+}
+
+/// Read the shared project-qualified name through the terminal's owning sheet. Qualification
+/// is applied only for actual collisions and never depends on the requesting board projection.
+fn net_label(project: &Project, terminal: crate::schematic::Terminal) -> Option<String> {
+    let sheet = project.sheets.iter().find(|sheet| sheet.symbols.binary_search_by_key(&terminal.symbol, |symbol| symbol.ordinal).is_ok())?;
+    let projection = project.for_sheet(crate::SheetTarget { project: project.id, sheet: sheet.sheet_id })?;
+    let connectivity = projection.connectivity();
+    let index = connectivity.net_index_for(terminal)?;
+    let name = connectivity.net_name(index);
+    Some(name)
+}
+
+/// Reuse saved technical paths for identical immutable board/component inputs. The short cache
+/// lock only captures a slot; generation and cloning happen outside it. Contention or poisoning
+/// falls back to uncached geometry. Cold readers may duplicate work instead of waiting for
+/// another worker's geometry generation, without changing the pinned definition.
+fn graphics(project: &Project, footprint: &super::Footprint, reference: &str) -> Vec<GraphicView> {
+    let slot = project.board_graphics.try_lock().ok().map(|mut cache| cache.slot(project, footprint.id));
+    if let Some(cached) = slot.as_ref().and_then(|slot| slot.get()) {
+        return cached.clone();
+    }
+    let paths = build_graphics(project, footprint, reference);
+    if let Some(slot) = slot {
+        let _ = slot.set(paths.clone());
+    }
+    paths
+}
+
+/// Generate paths only for a cold placement, a changed immutable input, or a poisoned cache.
+/// Cached and uncached results use exactly the same physical silkscreen/reference geometry.
+fn build_graphics(project: &Project, footprint: &super::Footprint, reference: &str) -> Vec<GraphicView> {
+    let Some(definition) = project.board.definition_for(footprint) else { return Vec::new() };
+    let style = project.board.silkscreen.unwrap_or_default();
+    let side = if footprint.bottom { super::setup::Side::Back } else { super::setup::Side::Front };
+    let mut result: Vec<_> = definition
+        .graphics
+        .iter()
+        .map(|g| GraphicView {
+            purpose: g.purpose,
+            side,
+            points: rectangle_points(footprint, g.center, g.width_nm, g.height_nm, g.rotation).to_vec(),
+            stroke_nm: None,
+            closed: true,
+            exact: true,
+            reference: false,
+        })
+        .collect();
+    for artwork in &definition.artwork {
+        for mut points in artwork.graphic.paths() {
+            if artwork.graphic.closed()
+                && points.first() != points.last()
+                && let Some(first) = points.first().copied()
+            {
+                points.push(first);
+            }
+            if artwork.purpose == super::definition::GraphicPurpose::Silkscreen {
+                let style = super::silkscreen::Settings { stroke_width_nm: artwork.graphic.stroke_nm, ..style };
+                result.extend(super::silkscreen::clipped(vec![points], &definition.pads, style).into_iter().map(|path| GraphicView {
+                    purpose: artwork.purpose,
+                    side,
+                    points: path.into_iter().map(|p| footprint.point(p)).collect(),
+                    stroke_nm: Some(artwork.graphic.stroke_nm),
+                    closed: false,
+                    exact: false,
+                    reference: false,
+                }));
+            } else {
+                result.push(GraphicView {
+                    purpose: artwork.purpose,
+                    side,
+                    points: points.into_iter().map(|p| footprint.point(p)).collect(),
+                    stroke_nm: Some(artwork.graphic.stroke_nm),
+                    closed: artwork.graphic.closed(),
+                    exact: matches!(
+                        artwork.graphic.geometry,
+                        crate::library_graphics::Geometry::Rectangle { .. } | crate::library_graphics::Geometry::Polyline { closed: true, .. }
+                    ),
+                    reference: false,
+                });
+            }
+        }
+    }
+    let paths: Vec<_> = definition
+        .silkscreen
+        .iter()
+        .map(|path| {
+            let mut points = path.points.clone();
+            if path.closed {
+                points.push(points[0]);
+            }
+            points
+        })
+        .collect();
+    result.extend(super::silkscreen::clipped(paths, &definition.pads, style).into_iter().map(|path| GraphicView {
+        purpose: super::definition::GraphicPurpose::Silkscreen,
+        side,
+        points: path.into_iter().map(|point| footprint.point(point)).collect(),
+        stroke_nm: Some(style.stroke_width_nm),
+        closed: false,
+        exact: false,
+        reference: false,
+    }));
+    result.extend(reference_graphics(project, footprint, reference, footprint.reference_offset.unwrap_or(super::DEFAULT_REFERENCE_OFFSET)));
+    result
+}
+
+/// Place generated lettering at the automatic anchor plus the library and placement offsets. Clip after moving
+/// so the displayed paths and fabrication both use the actual position relative to copper.
+fn reference_graphics(project: &Project, footprint: &super::Footprint, reference: &str, offset: Point) -> Vec<GraphicView> {
+    let Some(definition) = project.board.definition_for(footprint) else { return Vec::new() };
+    let style = project.board.silkscreen.unwrap_or_default();
+    let stroke_nm = super::reference::Resolved::new(Some(definition), reference, style, footprint.reference_text.as_ref()).size.stroke_width_nm;
+    let side = if footprint.bottom { super::setup::Side::Back } else { super::setup::Side::Front };
+    definition
+        .reference_paths_with(reference, style, offset, footprint.reference_text.as_ref())
+        .into_iter()
+        .map(|path| GraphicView {
+            purpose: super::definition::GraphicPurpose::Silkscreen,
+            side,
+            points: path.into_iter().map(|point| footprint.point(point)).collect(),
+            stroke_nm: Some(stroke_nm),
+            closed: false,
+            exact: false,
+            reference: true,
+        })
+        .collect()
+}
+
+/// Resolve rectangle corners from immutable local geometry, preserving exact odd dimensions
+/// before rotation. Pad and graphic orientation share the placement's transform.
+pub(super) fn rectangle_points(footprint: &super::Footprint, center: Point, width: i64, height: i64, rotation: u16) -> [Point; 4] {
+    let left = -width / 2;
+    let top = -height / 2;
+    [(left, top), (left + width, top), (left + width, top + height), (left, top + height)].map(|(x, y)| {
+        let (x, y) = super::rotate(x, y, rotation);
+        footprint.point(Point { x_nm: center.x_nm + x, y_nm: center.y_nm + y })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Session,
+        persistence::{decode_documents, encode_documents},
+    };
+    use serde_json::json;
+
+    /// A selection shares one baseline index while preserving resolved geometry, pad-net
+    /// labels and the filtered count. Empty/unknown selections must not prepare an index.
+    #[test]
+    fn selected_footprints_share_one_index_and_keep_the_resolved_count() {
+        let session = super::super::track::tests::routed_fixture();
+        let project = session.snapshot().unwrap();
+        let bytes = encode_documents(project.clone()).unwrap();
+        let board = project.boards().next().unwrap();
+        let placed: Vec<_> = board.footprint_ids().collect();
+        let ids = BTreeSet::from([placed[0].clone(), placed[2].clone(), "footprint-999999".into(), "footprint-0003".into(), "symbol-2".into()]);
+        let expected: Vec<_> = ids.iter().filter_map(|id| board.footprint(id)).collect();
+        let builds = &super::super::update::TERMINAL_NET_INDEX_BUILDS;
+        builds.with(|count| count.set(0));
+        let selected: Vec<_> = board.footprints_for_ids(&ids).collect();
+        assert_eq!(builds.with(|count| count.get()), 1);
+        assert_eq!(selected.len(), 2);
+        assert!(selected.len() < ids.len());
+        for (actual, expected) in selected.iter().zip(expected) {
+            assert_eq!(actual.id, expected.id);
+            assert_eq!(actual.pads, expected.pads);
+            assert_eq!(actual.graphics, expected.graphics);
+            assert_eq!(actual.reference, expected.reference);
+            assert_eq!(actual.value, expected.value);
+            assert_eq!(actual.reference_appearance, expected.reference_appearance);
+        }
+        for ids in [BTreeSet::new(), BTreeSet::from(["footprint-999999".into(), "symbol-2".into()])] {
+            builds.with(|count| count.set(0));
+            assert_eq!(board.footprints_for_ids(&ids).count(), 0);
+            assert_eq!(builds.with(|count| count.get()), 0);
+        }
+        assert_eq!(encode_documents(project).unwrap(), bytes);
+    }
+
+    /// Compare warm presentation against the uncached generator and prove that cache reads do
+    /// not change serialized documents, including after another history snapshot used the cache.
+    fn check_graphics(project: Arc<Project>) {
+        let bytes = encode_documents(project.clone()).unwrap();
+        let board = project.boards().next().unwrap();
+        for footprint in board.footprints() {
+            let ordinal = crate::schematic::wiring::parse_id(&footprint.id, "footprint-").unwrap();
+            let raw = project.board.footprints().iter().find(|f| f.id == ordinal).unwrap();
+            assert_eq!(footprint.graphics, build_graphics(&project, raw, &footprint.reference));
+        }
+        assert_eq!(encode_documents(project).unwrap(), bytes);
+    }
+
+    /// ID enumeration must avoid geometry, and a direct lookup must only warm its addressed slot.
+    #[test]
+    fn placement_identity_queries_do_not_resolve_unrequested_geometry() {
+        let session = super::super::track::tests::routed_fixture();
+        let project = session.snapshot().unwrap();
+        project.board_graphics.lock().unwrap().slots.clear();
+        let board = project.boards().next().unwrap();
+        let ids: Vec<_> = board.footprint_ids().collect();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(board.footprint_ids().len(), ids.len());
+        assert!(project.board_graphics.lock().unwrap().slots.is_empty());
+        for bad in ["footprint-0", "footprint-999999", "symbol-2", "footprint-0003"] {
+            assert!(board.footprint(bad).is_none());
+        }
+        assert!(project.board_graphics.lock().unwrap().slots.is_empty());
+        let selected = board.footprint(ids.last().unwrap()).unwrap();
+        assert_eq!(project.board_graphics.lock().unwrap().slots.len(), 1);
+        assert_eq!(selected.id, *ids.last().unwrap());
+        let all: Vec<_> = board.footprints().collect();
+        let expected = all.last().unwrap();
+        assert_eq!(selected.pads, expected.pads);
+        assert_eq!(selected.graphics, expected.graphics);
+    }
+
+    /// Reference edits, pose changes, physical ink settings, deletion and history cannot reuse
+    /// another immutable input's paths. Unpublished candidates obey the same identity check.
+    #[test]
+    fn technical_graphics_cache_tracks_inputs_and_history_without_accumulating_revisions() {
+        let mut session = super::super::track::tests::routed_fixture();
+        let original = session.snapshot().unwrap();
+        check_graphics(original.clone());
+        let board = original.boards().next().unwrap();
+        let first = board.footprints().next().unwrap();
+        let id = first.id.clone();
+        let symbol = original.symbols()[0].id();
+        let commands = [
+            (crate::SET_SYMBOL_FIELDS, json!({"symbol":symbol,"reference":"R12345","value":"10k"})),
+            (
+                crate::SET_FOOTPRINT_TRANSFORM,
+                json!({"footprint":id,"x_nm":first.position.x_nm+20_000_000,"y_nm":first.position.y_nm,"rotation":90,"side":"back"}),
+            ),
+            (crate::SET_FOOTPRINT_REFERENCE_TEXT, json!({"footprint":id,"appearance":{"visible":false}})),
+            (crate::SET_SILKSCREEN, json!({"settings":{"text_height_nm":1_500_000,"stroke_width_nm":150_000,"pad_clearance_nm":300_000}})),
+            (crate::DELETE_FOOTPRINTS, json!({"footprints":[id]})),
+        ];
+        for (command, mut params) in commands {
+            params["expected_revision"] = json!(session.revision());
+            session.apply(command, &params).unwrap();
+            let current = session.snapshot().unwrap();
+            check_graphics(current.clone());
+            assert_eq!(current.board_graphics.lock().unwrap().slots.len(), current.board.footprints().len());
+            check_graphics(original.clone());
+            check_graphics(current);
+        }
+        for _ in 0..5 {
+            session.apply("edit.undo", &json!({})).unwrap();
+            check_graphics(session.snapshot().unwrap());
+        }
+        for _ in 0..5 {
+            session.apply("edit.redo", &json!({})).unwrap();
+            check_graphics(session.snapshot().unwrap());
+        }
+        let mut preview = Project::clone(&original);
+        Arc::make_mut(&mut preview.board).silkscreen = Some(super::super::silkscreen::Settings { text_height_nm: 2_000_000, ..Default::default() });
+        check_graphics(Arc::new(preview));
+        check_graphics(original);
+    }
+
+    /// Old in-flight work retains its own immutable slot after replacement; publishing its
+    /// paths cannot overwrite the currently addressed input's cache entry.
+    #[test]
+    fn an_old_graphics_slot_cannot_publish_into_a_replacement() {
+        let session = super::super::track::tests::routed_fixture();
+        let project = session.snapshot().unwrap();
+        let ordinal = project.board.footprints()[0].id;
+        let old = project.board_graphics.lock().unwrap().slot(&project, ordinal);
+        let mut candidate = Project::clone(&project);
+        Arc::make_mut(&mut candidate.board).silkscreen = Some(super::super::silkscreen::Settings { text_height_nm: 2_000_000, ..Default::default() });
+        let new = project.board_graphics.lock().unwrap().slot(&candidate, ordinal);
+        assert!(!Arc::ptr_eq(&old, &new));
+        old.get_or_init(Vec::new);
+        assert!(new.get().is_none());
+        check_graphics(Arc::new(candidate));
+    }
+
+    /// A failed cache owner cannot prevent ordinary board rendering or change authored bytes.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn poisoned_graphics_cache_falls_back_to_uncached_paths() {
+        let session = super::super::track::tests::routed_fixture();
+        let project = session.snapshot().unwrap();
+        let cache = project.board_graphics.clone();
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = cache.lock().unwrap();
+                panic!("exercise disposable cache poisoning");
+            })
+            .join()
+            .is_err()
+        );
+        check_graphics(project);
+    }
+
+    /// A busy cache cannot block a reader behind another editor or background job.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_contended_graphics_cache_does_not_block_board_reads() {
+        let session = super::super::track::tests::routed_fixture();
+        let project = session.snapshot().unwrap();
+        let guard = project.board_graphics.lock().unwrap();
+        let reader = project.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            check_graphics(reader);
+            send.send(()).unwrap();
+        });
+        let result = receive.recv_timeout(std::time::Duration::from_secs(2));
+        drop(guard);
+        worker.join().unwrap();
+        result.unwrap();
+    }
+
+    /// Lock the published compatibility derivation so a refactor cannot silently change addresses.
+    #[test]
+    fn legacy_board_identity_has_a_fixed_compatibility_value() {
+        assert_eq!(legacy_board_id(Uuid::from_u128(1)).to_string(), "f42e536f-9ed5-8fdc-bcec-20fab0ad35a9");
+    }
+
+    /// Board IDs survive rename, ordinary edits and no-op round trips; scoped views and pads
+    /// cannot resolve the same object ordinal in another project.
+    #[test]
+    fn board_addresses_and_correspondence_survive_edits_and_storage() {
+        let mut session = Session::default();
+        session.apply("project.new", &json!({"create_board":true,})).unwrap();
+        let target = session.project().unwrap().board_target().unwrap();
+        session.apply(crate::PLACE_RESISTOR, &json!({"x_nm":0,"y_nm":0,"expected_revision":1})).unwrap();
+        let selected = Selection::one_symbol("symbol-2".into());
+        assert!(session.project().unwrap().board_view(target).unwrap().footprints_for_selection(&selected).is_empty());
+        session.apply(crate::PLACE_FOOTPRINT, &json!({"board":target.board,"symbol":"symbol-2","definition":"generic-through-hole-2","pin_1_pad":2,"x_nm":20_000_000,"y_nm":0,"expected_revision":2})).unwrap();
+        session.apply("project.rename", &json!({"name":"Renamed"})).unwrap();
+        session.apply(crate::SET_SYMBOL_FIELDS, &json!({"symbol":"symbol-2","reference":"R20","value":"22k","expected_revision":4})).unwrap();
+        let snapshot = session.snapshot().unwrap();
+        let bytes = encode_documents(snapshot.clone()).unwrap();
+        let restored = decode_documents(&bytes).unwrap();
+        assert_eq!(restored.board_target(), Some(target));
+        assert_eq!(encode_documents(restored.clone()).unwrap(), bytes);
+        let board = restored.board_view(target).unwrap();
+        let ids = board.footprints_for_selection(&selected);
+        assert_eq!(ids, BTreeSet::from(["footprint-3".into()]));
+        assert_eq!(board.selection_for_footprints(&ids), selected);
+        assert_eq!(board.footprints().next().unwrap().reference, "R20");
+        assert_eq!(board.footprints().next().unwrap().board, target);
+        let pad = restored.pad_for_terminal(restored.symbols()[0].terminals()[0]).unwrap();
+        assert_eq!(pad.inspect()["board"], target.board.to_string());
+        let before = session.inspect();
+        for (command, params) in [
+            (crate::PLACE_FOOTPRINT, json!({"symbol":"symbol-2","definition":"generic-through-hole-2","pin_1_pad":1,"x_nm":0,"y_nm":0})),
+            (crate::INITIALIZE_BOARD_SETUP, json!({"copper_layers":2})),
+            (crate::SET_BOARD_SETUP, json!({"setup":{}})),
+        ] {
+            let mut params = params;
+            params["board"] = json!("00000000-0000-0000-0000-000000000001");
+            params["expected_revision"] = json!(session.revision());
+            assert!(session.apply(command, &params).unwrap_err().to_string().contains("unknown board"));
+            assert_eq!(session.inspect(), before);
+        }
+        session.apply("project.new", &json!({"create_board":true,})).unwrap();
+        let other = session.project().unwrap();
+        assert_ne!(other.board_target(), Some(target));
+        assert!(other.board_view(target).is_none());
+        assert!(other.terminal_for_pad(pad).is_none());
+        assert!(other.pad_position(pad).is_none());
+    }
+    /// Copper UUID membership comes from the stackup, survives catalog rename/reorder, and never
+    /// upgrades a legacy marker or invents setup while projecting unconfigured physical pads.
+    #[test]
+    fn physical_pad_layers_resolve_in_the_core_without_changing_storage() {
+        use super::super::{
+            definition::CopperBinding,
+            setup::{LayerPurpose, Side, Stratum},
+        };
+        use crate::{INITIALIZE_BOARD_SETUP, PLACE_FOOTPRINT, PLACE_SYMBOL, SET_BOARD_SETUP};
+        for configured in [false, true] {
+            let mut session = Session::default();
+            session.apply("project.new", &json!({"create_board":true,})).unwrap();
+            if configured {
+                session.apply(INITIALIZE_BOARD_SETUP, &json!({"copper_layers":4,"expected_revision":session.revision()})).unwrap();
+            }
+            for (index, definition) in ["resistor-0402", "header-1x02-254"].into_iter().enumerate() {
+                session
+                    .apply(
+                        PLACE_SYMBOL,
+                        &json!({"definition":"resistor","x_nm":index as i64*20000000,"y_nm":0,"expected_revision":session.revision()}),
+                    )
+                    .unwrap();
+                let symbol = session.project().unwrap().symbols().last().unwrap().id();
+                session.apply(PLACE_FOOTPRINT,&json!({"symbol":symbol,"definition":definition,"mapping":{"1":"1","2":"2"},"x_nm":index as i64*20000000,"y_nm":0,"expected_revision":session.revision()})).unwrap();
+            }
+            let before = encode_documents(session.snapshot().unwrap()).unwrap();
+            let board = session.project().unwrap().boards().next().unwrap();
+            let all: Vec<_> = board
+                .setup()
+                .into_iter()
+                .flat_map(|setup| &setup.stackup().strata)
+                .filter_map(|stratum| if let Stratum::Copper { layer, .. } = stratum { Some(*layer) } else { None })
+                .collect();
+            let front = board
+                .setup()
+                .and_then(|setup| setup.layers().iter().find(|layer| layer.purpose == LayerPurpose::Copper && layer.side == Some(Side::Front)))
+                .map(|layer| layer.id);
+            for footprint in board.footprints() {
+                let binding = if footprint.definition == "resistor-0402" { CopperBinding::ComponentSide } else { CopperBinding::AllCopper };
+                for pad in footprint.pads {
+                    if configured {
+                        let expected = if binding == CopperBinding::AllCopper { all.clone() } else { vec![front.unwrap()] };
+                        assert_eq!(pad.copper_layers, Some(CopperLayers::Resolved { binding, layers: expected }));
+                    } else {
+                        assert_eq!(pad.copper_layers, Some(CopperLayers::Unconfigured { binding }));
+                    }
+                }
+            }
+            assert_eq!(encode_documents(session.snapshot().unwrap()).unwrap(), before);
+            if configured {
+                let expected: Vec<_> = board.footprints().flat_map(|footprint| footprint.pads.into_iter().map(|pad| pad.copper_layers)).collect();
+                let mut setup = serde_json::to_value(board.setup().unwrap()).unwrap();
+                setup["layers"].as_array_mut().unwrap().reverse();
+                for layer in setup["layers"].as_array_mut().unwrap() {
+                    layer["name"] = json!(format!("Renamed {}", layer["name"].as_str().unwrap()));
+                }
+                session.apply(SET_BOARD_SETUP, &json!({"setup":setup,"expected_revision":session.revision()})).unwrap();
+                let actual: Vec<_> = session
+                    .project()
+                    .unwrap()
+                    .boards()
+                    .next()
+                    .unwrap()
+                    .footprints()
+                    .flat_map(|footprint| footprint.pads.into_iter().map(|pad| pad.copper_layers))
+                    .collect();
+                assert_eq!(actual, expected);
+                assert!(session.inspect()["project"]["board"]["footprints"][0]["pins"][0]["copper_layers"]["layers"].is_array());
+            }
+        }
+    }
+}
