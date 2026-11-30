@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "unicraft-shared",
     "unicraft",
+    "unicraft-web",
     "apps/solidcraft/crates/*",
     "apps/solidcraft/crates/kernel/services",
     "apps/solidcraft/apps/*",

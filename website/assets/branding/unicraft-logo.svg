@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 766 256" width="766" height="256" role="img" aria-label="UniCraft">
+<title>UniCraft</title>
+<g transform="translate(-6 0)">
+<path d="M42 38.94V167.41L128 217.06L214 167.41V38.94" fill="none" stroke="#64748B" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+<g stroke-width="10" stroke-linejoin="round">
+<polygon points="128,51.94 177.5,80.52 128,109.1 78.5,80.52" fill="#F5A524" stroke="#F5A524"/>
+<polygon points="71,93.51 120.5,122.09 120.5,179.24 71,150.67" fill="#3B82F6" stroke="#3B82F6"/>
+<polygon points="135.5,122.09 185,93.51 185,150.67 135.5,179.24" fill="#2A5BD7" stroke="#2A5BD7"/>
+</g>
+</g>
+<g fill="none" stroke="#64748B" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+<path d="M274 92V140A24 24 0 0 0 322 140V92"/>
+<path d="M350 164V118M350 139A21 21 0 0 1 392 139V164"/>
+<path d="M418 164V118"/>
+<path d="M511.46 102.54A36 36 0 1 0 511.46 153.46"/>
+<path d="M531.46 164V118M531.46 139A21 21 0 0 1 552.46 118H557.46"/>
+<path d="M581.46 141a23 23 0 1 0 46 0a23 23 0 1 0 -46 0Z"/>
+<path d="M627.46 118V164"/>
+<path d="M653.46 118H727.46"/>
+<path d="M665.46 164V110A18 18 0 0 1 683.46 92H689.46"/>
+<path d="M711.46 100V146A18 18 0 0 0 729.46 164H735.46"/>
+</g>
+<g fill="#64748B"><circle cx="418" cy="93" r="7.5"/></g>
+</svg>
