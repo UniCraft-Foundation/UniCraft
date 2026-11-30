@@ -94,7 +94,11 @@ jobs:
             "target/${{ matrix.target }}/release/${{ matrix.binary }}" \
             "dist/${{ matrix.binary }}"
 
-          cp README.md LICENSE-MIT LICENSE-APACHE dist/
+          for file in README.md LICENSE LICENSE-MIT LICENSE-APACHE NOTICE THIRD-PARTY-LICENSES.txt; do
+            if [ -f "$file" ]; then
+              cp "$file" dist/
+            fi
+          done
 
           tar -czf "${{ matrix.archive }}" -C dist .
 
@@ -111,7 +115,11 @@ jobs:
             "target\${{ matrix.target }}\release\${{ matrix.binary }}" `
             "dist\"
 
-          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE dist\
+          foreach ($f in 'README.md', 'LICENSE', 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD-PARTY-LICENSES.txt') {
+            if (Test-Path $f) {
+              Copy-Item $f dist\
+            }
+          }
 
           Compress-Archive `
             -Path dist\* `
