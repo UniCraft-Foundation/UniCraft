@@ -131,14 +131,16 @@ impl UcrfPackageBuilder {
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
         // 1. Manifest
-        let manifest_json = serde_json::to_string_pretty(&self.manifest).map_err(|e| e.to_string())?;
+        let manifest_json =
+            serde_json::to_string_pretty(&self.manifest).map_err(|e| e.to_string())?;
         zip.start_file(MANIFEST_PATH, options)
             .map_err(|e| e.to_string())?;
         zip.write_all(manifest_json.as_bytes())
             .map_err(|e| e.to_string())?;
 
         // 2. Relationships
-        let rel_json = serde_json::to_string_pretty(&self.relationships).map_err(|e| e.to_string())?;
+        let rel_json =
+            serde_json::to_string_pretty(&self.relationships).map_err(|e| e.to_string())?;
         zip.start_file(RELATIONSHIPS_PATH, options)
             .map_err(|e| e.to_string())?;
         zip.write_all(rel_json.as_bytes())
@@ -201,8 +203,8 @@ impl UcrfPackageReader {
                 .map_err(|e| e.to_string())?;
             s
         };
-        let manifest: ProjectManifest = serde_json::from_str(&manifest_str)
-            .map_err(|e| format!("Corrupt manifest: {e}"))?;
+        let manifest: ProjectManifest =
+            serde_json::from_str(&manifest_str).map_err(|e| format!("Corrupt manifest: {e}"))?;
 
         let relationships = {
             if let Ok(mut rel_file) = archive.by_name(RELATIONSHIPS_PATH) {
@@ -273,11 +275,7 @@ mod tests {
             b"SIMULATION_DATA".to_vec(),
             false,
         );
-        builder.add_link(
-            &sc_doc_id,
-            &fc_doc_id,
-            "solidcraft_to_fieldcraft_geometry",
-        );
+        builder.add_link(&sc_doc_id, &fc_doc_id, "solidcraft_to_fieldcraft_geometry");
 
         builder.save_to_file(&ucrf_file).unwrap();
         assert!(ucrf_file.exists());

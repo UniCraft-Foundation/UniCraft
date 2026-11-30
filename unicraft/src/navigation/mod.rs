@@ -1,7 +1,7 @@
 //! Unified top-right application switcher for UniCraft.
 
 use egui::{Align, Color32, CornerRadius, Layout, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
-use unicraft_shared::{draw_workspace_icon, UniCraftConfig, WorkspaceType};
+use unicraft_shared::{UniCraftConfig, WorkspaceType, draw_workspace_icon};
 
 pub struct TopRightSwitcher {
     pub hovered_workspace: Option<WorkspaceType>,
@@ -65,8 +65,13 @@ impl TopRightSwitcher {
                     Stroke::new(1.0, Color32::from_rgb(50, 58, 76))
                 };
 
-                ui.painter()
-                    .rect(rect, CornerRadius::same(6), bg_color, border_stroke, StrokeKind::Inside);
+                ui.painter().rect(
+                    rect,
+                    CornerRadius::same(6),
+                    bg_color,
+                    border_stroke,
+                    StrokeKind::Inside,
+                );
 
                 if is_active {
                     let icon_box = Rect::from_min_size(
@@ -76,14 +81,18 @@ impl TopRightSwitcher {
                     draw_workspace_icon(ui, ws, icon_box, true);
 
                     let text_size = Vec2::new(rect.width() - 32.0, rect.height());
-                    ui.allocate_ui_with_layout(text_size, Layout::left_to_right(Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(ws.name())
-                                .size(12.5)
-                                .strong()
-                                .color(Color32::from_rgb(240, 245, 255)),
-                        );
-                    });
+                    ui.allocate_ui_with_layout(
+                        text_size,
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new(ws.name())
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Color32::from_rgb(240, 245, 255)),
+                            );
+                        },
+                    );
                 } else {
                     let icon_box = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
                     draw_workspace_icon(ui, ws, icon_box, false);

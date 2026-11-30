@@ -11,7 +11,7 @@ use solidcraft_engine::Session as SolidSession;
 use solidcraft_ui_egui::{Services as SolidServices, SolveApp};
 use solidcraft_ui_kit::icons::{IconExtension, IconSet};
 use std::sync::OnceLock;
-use unicraft_shared::{apply_theme, UniCraftConfig, WorkspaceType};
+use unicraft_shared::{UniCraftConfig, WorkspaceType, apply_theme};
 
 pub fn install_unified_icons() {
     let host_painted = (
@@ -20,13 +20,15 @@ pub fn install_unified_icons() {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"></svg>",
     );
 
-    static UNIFIED_MASTERS: OnceLock<Vec<(&'static str, &'static str, &'static str)>> = OnceLock::new();
-    let masters_ref: &'static [(&'static str, &'static str, &'static str)] = UNIFIED_MASTERS.get_or_init(|| {
-        let mut masters = Vec::with_capacity(fieldcraft_ui_egui::icons::MASTERS.len() + 1);
-        masters.extend_from_slice(fieldcraft_ui_egui::icons::MASTERS);
-        masters.push(host_painted);
-        masters
-    });
+    static UNIFIED_MASTERS: OnceLock<Vec<(&'static str, &'static str, &'static str)>> =
+        OnceLock::new();
+    let masters_ref: &'static [(&'static str, &'static str, &'static str)] = UNIFIED_MASTERS
+        .get_or_init(|| {
+            let mut masters = Vec::with_capacity(fieldcraft_ui_egui::icons::MASTERS.len() + 1);
+            masters.extend_from_slice(fieldcraft_ui_egui::icons::MASTERS);
+            masters.push(host_painted);
+            masters
+        });
 
     static UNIFIED_SET: OnceLock<IconSet> = OnceLock::new();
     let set = UNIFIED_SET.get_or_init(|| {
@@ -68,19 +70,37 @@ impl UniCraftApp {
         let lifecycle = WorkspaceLifecycleManager::new(&config);
         let window_mgr = crate::window_manager::WindowManager::new();
 
-        let solidcraft = if config.solidcraft_enabled && config.load_on_startup.get("SolidCraft").copied().unwrap_or(true) {
+        let solidcraft = if config.solidcraft_enabled
+            && config
+                .load_on_startup
+                .get("SolidCraft")
+                .copied()
+                .unwrap_or(true)
+        {
             Some(create_solidcraft_app(cc.wgpu_render_state.as_ref()))
         } else {
             None
         };
 
-        let pcbcraft = if config.pcbcraft_enabled && config.load_on_startup.get("PCBCraft").copied().unwrap_or(true) {
+        let pcbcraft = if config.pcbcraft_enabled
+            && config
+                .load_on_startup
+                .get("PCBCraft")
+                .copied()
+                .unwrap_or(true)
+        {
             Some(PcbApp::new(cc))
         } else {
             None
         };
 
-        let fieldcraft = if config.fieldcraft_enabled && config.load_on_startup.get("FieldCraft").copied().unwrap_or(true) {
+        let fieldcraft = if config.fieldcraft_enabled
+            && config
+                .load_on_startup
+                .get("FieldCraft")
+                .copied()
+                .unwrap_or(true)
+        {
             Some(ModelApp::new(fieldcraft_engine::Session::default()))
         } else {
             None
@@ -198,10 +218,18 @@ impl UniCraftApp {
                     && active.file_path.exists()
                 {
                     if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
-                        mgr.update_status(&active.id, unicraft_shared::SyncStatus::Synchronizing, None);
+                        mgr.update_status(
+                            &active.id,
+                            unicraft_shared::SyncStatus::Synchronizing,
+                            None,
+                        );
                     }
 
-                    let model_mode = if self.fieldcraft_last_imported_rev == 0 { "new" } else { "keep" };
+                    let model_mode = if self.fieldcraft_last_imported_rev == 0 {
+                        "new"
+                    } else {
+                        "keep"
+                    };
                     let import_res = model.session.execute(
                         "geometry.open",
                         &serde_json::json!({
@@ -247,7 +275,11 @@ impl UniCraftApp {
                         self.fieldcraft_last_imported_rev = active.revision;
                         model.model_changed();
                         if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
-                            mgr.update_status(&active.id, unicraft_shared::SyncStatus::Synced, None);
+                            mgr.update_status(
+                                &active.id,
+                                unicraft_shared::SyncStatus::Synced,
+                                None,
+                            );
                         }
                     } else if let Err(e) = import_res {
                         if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
@@ -319,7 +351,11 @@ impl UniCraftApp {
                 {
                     for b in &active.bodies {
                         if let Some(mat) = &b.material {
-                            solve.session.doc_mut().materials.insert(b.name.clone(), mat.clone());
+                            solve
+                                .session
+                                .doc_mut()
+                                .materials
+                                .insert(b.name.clone(), mat.clone());
                         }
                     }
                     self.solidcraft_last_imported_rev = active.revision;
@@ -390,11 +426,16 @@ impl eframe::App for UniCraftApp {
                     egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("UniCraft");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if let Some(target) = self.switcher.ui(ui, active_ws, &self.config) {
-                                    pending_switch = Some(target);
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if let Some(target) =
+                                        self.switcher.ui(ui, active_ws, &self.config)
+                                    {
+                                        pending_switch = Some(target);
+                                    }
+                                },
+                            );
                         });
                     });
                     ui.centered_and_justified(|ui| {
@@ -412,11 +453,16 @@ impl eframe::App for UniCraftApp {
                     egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("UniCraft");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if let Some(target) = self.switcher.ui(ui, active_ws, &self.config) {
-                                    pending_switch = Some(target);
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if let Some(target) =
+                                        self.switcher.ui(ui, active_ws, &self.config)
+                                    {
+                                        pending_switch = Some(target);
+                                    }
+                                },
+                            );
                         });
                     });
                     ui.centered_and_justified(|ui| {
@@ -442,11 +488,16 @@ impl eframe::App for UniCraftApp {
                     egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("UniCraft");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if let Some(target) = self.switcher.ui(ui, active_ws, &self.config) {
-                                    pending_switch = Some(target);
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if let Some(target) =
+                                        self.switcher.ui(ui, active_ws, &self.config)
+                                    {
+                                        pending_switch = Some(target);
+                                    }
+                                },
+                            );
                         });
                     });
                     ui.centered_and_justified(|ui| {
@@ -480,11 +531,20 @@ fn init_solidcraft_gpu(solve: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState
         solidcraft_ui_egui::gpu::watch_window(rs, 1);
         solidcraft_ui_egui::gpu::install_picture_renderer(rs);
         let backend = rs.adapter.get_info().backend;
-        let float_depth = rs.device.features().contains(eframe::wgpu::Features::DEPTH32FLOAT_STENCIL8);
+        let float_depth = rs
+            .device
+            .features()
+            .contains(eframe::wgpu::Features::DEPTH32FLOAT_STENCIL8);
         let depth_bits = if float_depth { 32 } else { 24 };
         let depth = eframe::egui_wgpu::depth_format_from_bits(depth_bits, 0);
-        let supported = solidcraft_ui_egui::gpu::supported_msaa_samples(&rs.adapter, &rs.device, rs.target_format, depth);
-        let requested = solidcraft_ui_egui::gpu::scene_samples(backend, solve.preferences.msaa, &supported);
+        let supported = solidcraft_ui_egui::gpu::supported_msaa_samples(
+            &rs.adapter,
+            &rs.device,
+            rs.target_format,
+            depth,
+        );
+        let requested =
+            solidcraft_ui_egui::gpu::scene_samples(backend, solve.preferences.msaa, &supported);
         solve.set_wgpu_split(rs, depth_bits, 0, requested);
         solve.msaa_supported = solidcraft_ui_egui::gpu::scene_sample_choices(backend, supported);
     }
@@ -499,7 +559,10 @@ mod tests {
     #[test]
     fn test_solidcraft_app_integration_flags() {
         let app = create_solidcraft_app(None);
-        assert!(app.embed_editor, "embed_editor must be enabled for UniCraft integration");
+        assert!(
+            app.embed_editor,
+            "embed_editor must be enabled for UniCraft integration"
+        );
         assert!(!app.home.open, "home.open initial state must be false");
     }
 
@@ -510,7 +573,10 @@ mod tests {
 
         // Simulating user clicking Home button in SolidCraft
         solve.home.open = true;
-        assert!(solve.home.open, "Home screen should remain open when navigated to");
+        assert!(
+            solve.home.open,
+            "Home screen should remain open when navigated to"
+        );
     }
 
     #[test]
@@ -538,21 +604,37 @@ mod tests {
     #[test]
     fn test_bidirectional_sync_materials() {
         let mut solve = create_solidcraft_app(None);
-        solve.session.doc_mut().materials.insert("Body1".to_string(), "Steel".to_string());
+        solve
+            .session
+            .doc_mut()
+            .materials
+            .insert("Body1".to_string(), "Steel".to_string());
 
         let mut fieldcraft = ModelApp::new(fieldcraft_engine::Session::default());
 
         // FieldCraft updates material
-        fieldcraft.session.execute("model.material.create", &serde_json::json!({
-            "name": "Aluminium",
-            "elastic": {"type": "isotropic", "young": 70000.0, "poisson": 0.33}
-        })).unwrap();
+        fieldcraft
+            .session
+            .execute(
+                "model.material.create",
+                &serde_json::json!({
+                    "name": "Aluminium",
+                    "elastic": {"type": "isotropic", "young": 70000.0, "poisson": 0.33}
+                }),
+            )
+            .unwrap();
 
-        fieldcraft.session.execute("model.section.solid", &serde_json::json!({
-            "name": "Body1_sec",
-            "set": "Body1",
-            "material": "Aluminium"
-        })).unwrap();
+        fieldcraft
+            .session
+            .execute(
+                "model.section.solid",
+                &serde_json::json!({
+                    "name": "Body1_sec",
+                    "set": "Body1",
+                    "material": "Aluminium"
+                }),
+            )
+            .unwrap();
 
         let shared = unicraft_shared::SharedModel {
             id: "fc_sync".into(),
@@ -584,13 +666,20 @@ mod tests {
                 if active.source_module == unicraft_shared::WorkspaceType::FieldCraft {
                     for b in &active.bodies {
                         if let Some(mat) = &b.material {
-                            solve.session.doc_mut().materials.insert(b.name.clone(), mat.clone());
+                            solve
+                                .session
+                                .doc_mut()
+                                .materials
+                                .insert(b.name.clone(), mat.clone());
                         }
                     }
                 }
             }
         }
 
-        assert_eq!(solve.session.doc.materials.get("Body1").map(String::as_str), Some("Aluminium"));
+        assert_eq!(
+            solve.session.doc.materials.get("Body1").map(String::as_str),
+            Some("Aluminium")
+        );
     }
 }

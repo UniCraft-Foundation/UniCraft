@@ -1,7 +1,7 @@
 //! First-launch onboarding workspace selection dialog.
 
-use egui::{Align, Color32, CornerRadius, Context, Layout, Pos2, Rect, Stroke, StrokeKind, Vec2};
-use unicraft_shared::{draw_workspace_icon, UniCraftConfig, WorkspaceType};
+use egui::{Align, Color32, Context, CornerRadius, Layout, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use unicraft_shared::{UniCraftConfig, WorkspaceType, draw_workspace_icon};
 
 pub struct OnboardingModal {
     pub open: bool,
@@ -54,7 +54,8 @@ impl OnboardingModal {
                         let is_selected = self.selected == ws;
                         let card_size = Vec2::new(204.0, 240.0);
 
-                        let (rect, response) = ui.allocate_exact_size(card_size, egui::Sense::click());
+                        let (rect, response) =
+                            ui.allocate_exact_size(card_size, egui::Sense::click());
                         if response.clicked() {
                             self.selected = ws;
                         }
@@ -73,7 +74,13 @@ impl OnboardingModal {
                             Stroke::new(1.0, Color32::from_rgb(45, 52, 68))
                         };
 
-                        ui.painter().rect(rect, CornerRadius::same(8), bg_fill, stroke, StrokeKind::Inside);
+                        ui.painter().rect(
+                            rect,
+                            CornerRadius::same(8),
+                            bg_fill,
+                            stroke,
+                            StrokeKind::Inside,
+                        );
 
                         let card_rect = rect.shrink(12.0);
                         let icon_box = Rect::from_center_size(
@@ -88,30 +95,34 @@ impl OnboardingModal {
                             card_rect.max,
                         );
 
-                        ui.allocate_ui_with_layout(text_rect.size(), Layout::top_down(Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(ws.name())
-                                    .size(17.0)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            );
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new(ws.subtitle())
-                                    .size(11.5)
-                                    .color(Color32::from_rgb(150, 165, 185)),
-                            );
-
-                            if is_selected {
-                                ui.add_space(8.0);
+                        ui.allocate_ui_with_layout(
+                            text_rect.size(),
+                            Layout::top_down(Align::Center),
+                            |ui| {
                                 ui.label(
-                                    egui::RichText::new("✓ Primary Workspace")
-                                        .size(11.0)
+                                    egui::RichText::new(ws.name())
+                                        .size(17.0)
                                         .strong()
-                                        .color(Color32::from_rgb(0, 162, 232)),
+                                        .color(Color32::WHITE),
                                 );
-                            }
-                        });
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new(ws.subtitle())
+                                        .size(11.5)
+                                        .color(Color32::from_rgb(150, 165, 185)),
+                                );
+
+                                if is_selected {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        egui::RichText::new("✓ Primary Workspace")
+                                            .size(11.0)
+                                            .strong()
+                                            .color(Color32::from_rgb(0, 162, 232)),
+                                    );
+                                }
+                            },
+                        );
                     }
                 });
 
@@ -142,9 +153,11 @@ impl OnboardingModal {
                         }
 
                         ui.label(
-                            egui::RichText::new("You can switch workspaces anytime in the top bar.")
-                                .size(11.5)
-                                .color(Color32::from_rgb(130, 145, 165)),
+                            egui::RichText::new(
+                                "You can switch workspaces anytime in the top bar.",
+                            )
+                            .size(11.5)
+                            .color(Color32::from_rgb(130, 145, 165)),
                         );
                     });
                 });

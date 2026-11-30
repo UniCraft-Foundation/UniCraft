@@ -3,7 +3,12 @@
 use crate::events::WorkspaceType;
 use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
 
-pub fn draw_workspace_icon_fallback(ui: &mut Ui, workspace: WorkspaceType, rect: Rect, active: bool) {
+pub fn draw_workspace_icon_fallback(
+    ui: &mut Ui,
+    workspace: WorkspaceType,
+    rect: Rect,
+    active: bool,
+) {
     let painter = ui.painter();
     let center = rect.center();
     let size = rect.width().min(rect.height()) * 0.4;
@@ -14,7 +19,11 @@ pub fn draw_workspace_icon_fallback(ui: &mut Ui, workspace: WorkspaceType, rect:
         WorkspaceType::FieldCraft => Color32::from_rgb(0, 190, 165),
     };
 
-    let stroke_color = if active { accent } else { Color32::from_rgb(180, 190, 205) };
+    let stroke_color = if active {
+        accent
+    } else {
+        Color32::from_rgb(180, 190, 205)
+    };
     let stroke = Stroke::new(1.8, stroke_color);
 
     match workspace {
@@ -99,7 +108,9 @@ pub fn draw_workspace_icon(ui: &mut Ui, workspace: WorkspaceType, rect: Rect, _a
     }
 }
 
-pub fn module_switcher_pills(active_ws: WorkspaceType) -> Vec<solidcraft_ui_kit::app_bar::Pill<'static>> {
+pub fn module_switcher_pills(
+    active_ws: WorkspaceType,
+) -> Vec<solidcraft_ui_kit::app_bar::Pill<'static>> {
     let mut pills = Vec::new();
 
     for &ws in &WorkspaceType::ALL {

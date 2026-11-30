@@ -147,6 +147,9 @@ mod tests {
         assert_eq!(mgr.get("model_1").unwrap().model_name, "Bracket");
 
         mgr.update_status("model_1", SyncStatus::UpdateAvailable, None);
-        assert_eq!(mgr.get("model_1").unwrap().sync_status, SyncStatus::UpdateAvailable);
+        assert_eq!(
+            mgr.get("model_1").unwrap().sync_status,
+            SyncStatus::UpdateAvailable
+        );
     }
 }

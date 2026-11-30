@@ -45,7 +45,10 @@ impl SharedAssistantSession {
             role: MessageRole::User,
             content: text,
             workspace_context: current_workspace,
-            timestamp_secs: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            timestamp_secs: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
         };
         self.messages.push(msg);
     }
@@ -55,7 +58,10 @@ impl SharedAssistantSession {
             role: MessageRole::Assistant,
             content: text,
             workspace_context: current_workspace,
-            timestamp_secs: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            timestamp_secs: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
         };
         self.messages.push(msg);
     }

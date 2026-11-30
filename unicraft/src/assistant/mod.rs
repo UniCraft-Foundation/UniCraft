@@ -3,7 +3,10 @@
 pub mod adapters;
 pub mod session;
 
-use adapters::{fieldcraft::handle_fieldcraft_query, pcbcraft::handle_pcbcraft_query, solidcraft::handle_solidcraft_query};
+use adapters::{
+    fieldcraft::handle_fieldcraft_query, pcbcraft::handle_pcbcraft_query,
+    solidcraft::handle_solidcraft_query,
+};
 use egui::{Align, Color32, Context, Layout, Margin, Vec2};
 use session::{MessageRole, SharedAssistantSession};
 use unicraft_shared::WorkspaceType;
@@ -41,10 +44,13 @@ impl SharedAssistantPanel {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("Active Context: {}", active_workspace.full_title()))
-                            .size(11.5)
-                            .strong()
-                            .color(Color32::from_rgb(0, 162, 232)),
+                        egui::RichText::new(format!(
+                            "Active Context: {}",
+                            active_workspace.full_title()
+                        ))
+                        .size(11.5)
+                        .strong()
+                        .color(Color32::from_rgb(0, 162, 232)),
                     );
                 });
 
@@ -59,11 +65,9 @@ impl SharedAssistantPanel {
 
                         for msg in &self.session.messages {
                             let (bg_color, text_color, align) = match msg.role {
-                                MessageRole::User => (
-                                    Color32::from_rgb(34, 46, 68),
-                                    Color32::WHITE,
-                                    Align::Max,
-                                ),
+                                MessageRole::User => {
+                                    (Color32::from_rgb(34, 46, 68), Color32::WHITE, Align::Max)
+                                }
                                 MessageRole::Assistant => (
                                     Color32::from_rgb(26, 32, 44),
                                     Color32::from_rgb(230, 240, 255),
@@ -111,13 +115,15 @@ impl SharedAssistantPanel {
                     );
 
                     let send_clicked = ui.button("Send").clicked();
-                    let enter_pressed = text_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let enter_pressed =
+                        text_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
                     if (send_clicked || enter_pressed) && !self.input_text.trim().is_empty() {
                         let user_input = self.input_text.trim().to_string();
                         self.input_text.clear();
 
-                        self.session.add_user_message(user_input.clone(), active_workspace);
+                        self.session
+                            .add_user_message(user_input.clone(), active_workspace);
 
                         let response_text = match active_workspace {
                             WorkspaceType::SolidCraft => handle_solidcraft_query(&user_input),
@@ -125,7 +131,8 @@ impl SharedAssistantPanel {
                             WorkspaceType::FieldCraft => handle_fieldcraft_query(&user_input),
                         };
 
-                        self.session.add_assistant_response(response_text, active_workspace);
+                        self.session
+                            .add_assistant_response(response_text, active_workspace);
                     }
                 });
             });

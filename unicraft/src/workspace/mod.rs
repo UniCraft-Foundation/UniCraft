@@ -1,7 +1,7 @@
 //! Workspace lifecycle manager for SolidCraft, PCBCraft, and FieldCraft.
 
-use unicraft_shared::{UniCraftConfig, WorkspaceType};
 use std::collections::HashMap;
+use unicraft_shared::{UniCraftConfig, WorkspaceType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceState {
@@ -33,7 +33,12 @@ impl WorkspaceLifecycleManager {
         for &ws in &WorkspaceType::ALL {
             let state = if ws == config.active_workspace {
                 WorkspaceState::Active
-            } else if config.load_on_startup.get(ws.name()).copied().unwrap_or(true) {
+            } else if config
+                .load_on_startup
+                .get(ws.name())
+                .copied()
+                .unwrap_or(true)
+            {
                 WorkspaceState::Ready
             } else {
                 WorkspaceState::NotInitialized
@@ -52,7 +57,10 @@ impl WorkspaceLifecycleManager {
     }
 
     pub fn state_of(&self, ws: WorkspaceType) -> WorkspaceState {
-        self.states.get(&ws).copied().unwrap_or(WorkspaceState::NotInitialized)
+        self.states
+            .get(&ws)
+            .copied()
+            .unwrap_or(WorkspaceState::NotInitialized)
     }
 
     pub fn switch_to(&mut self, target: WorkspaceType) -> bool {

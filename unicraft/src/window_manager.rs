@@ -35,9 +35,20 @@ impl DocumentWindow {
 
         Self {
             id,
-            title: format!("{} — UniCraft", if doc_name.is_empty() { "Untitled" } else { doc_name }),
+            title: format!(
+                "{} — UniCraft",
+                if doc_name.is_empty() {
+                    "Untitled"
+                } else {
+                    doc_name
+                }
+            ),
             workspace: WorkspaceType::SolidCraft,
-            document_name: if doc_name.is_empty() { "Untitled".to_string() } else { doc_name.to_string() },
+            document_name: if doc_name.is_empty() {
+                "Untitled".to_string()
+            } else {
+                doc_name.to_string()
+            },
             is_dirty: false,
             file_path: None,
             solidcraft: Some(solve),
@@ -51,9 +62,20 @@ impl DocumentWindow {
 
         Self {
             id,
-            title: format!("{} — UniCraft", if doc_name.is_empty() { "Untitled" } else { doc_name }),
+            title: format!(
+                "{} — UniCraft",
+                if doc_name.is_empty() {
+                    "Untitled"
+                } else {
+                    doc_name
+                }
+            ),
             workspace: WorkspaceType::FieldCraft,
-            document_name: if doc_name.is_empty() { "Untitled".to_string() } else { doc_name.to_string() },
+            document_name: if doc_name.is_empty() {
+                "Untitled".to_string()
+            } else {
+                doc_name.to_string()
+            },
             is_dirty: false,
             file_path: None,
             solidcraft: None,
@@ -67,9 +89,20 @@ impl DocumentWindow {
 
         Self {
             id,
-            title: format!("{} — UniCraft", if doc_name.is_empty() { "Untitled" } else { doc_name }),
+            title: format!(
+                "{} — UniCraft",
+                if doc_name.is_empty() {
+                    "Untitled"
+                } else {
+                    doc_name
+                }
+            ),
             workspace: WorkspaceType::PcbCraft,
-            document_name: if doc_name.is_empty() { "Untitled".to_string() } else { doc_name.to_string() },
+            document_name: if doc_name.is_empty() {
+                "Untitled".to_string()
+            } else {
+                doc_name.to_string()
+            },
             is_dirty: false,
             file_path: None,
             solidcraft: None,
@@ -107,7 +140,12 @@ impl WindowManager {
         self.windows.get_mut(&self.active_window_id)
     }
 
-    pub fn create_window(&mut self, workspace: WorkspaceType, doc_name: &str, cc: Option<&eframe::CreationContext<'_>>) -> WindowId {
+    pub fn create_window(
+        &mut self,
+        workspace: WorkspaceType,
+        doc_name: &str,
+        cc: Option<&eframe::CreationContext<'_>>,
+    ) -> WindowId {
         let id = WindowId(self.next_id);
         self.next_id += 1;
 
@@ -146,7 +184,8 @@ impl WindowManager {
     }
 
     pub fn save_entire_project_ucrf(&self, destination_path: &PathBuf) -> Result<(), String> {
-        let mut builder = UcrfPackageBuilder::new("UniCraft Multi-Document Project", "project_main");
+        let mut builder =
+            UcrfPackageBuilder::new("UniCraft Multi-Document Project", "project_main");
 
         for (id, win) in &self.windows {
             let doc_id = format!("doc_{}", id.0);
@@ -154,19 +193,41 @@ impl WindowManager {
                 WorkspaceType::SolidCraft => {
                     if let Some(solve) = &win.solidcraft {
                         let bytes = serde_json::to_vec(&solve.session.doc).unwrap_or_default();
-                        builder.add_document(&doc_id, WorkspaceType::SolidCraft, &win.document_name, "solidcraft", bytes, true);
+                        builder.add_document(
+                            &doc_id,
+                            WorkspaceType::SolidCraft,
+                            &win.document_name,
+                            "solidcraft",
+                            bytes,
+                            true,
+                        );
                     }
                 }
                 WorkspaceType::FieldCraft => {
                     if let Some(model) = &win.fieldcraft {
                         let bytes = serde_json::to_vec(&serde_json::json!({
                             "model_name": model.model_name(),
-                        })).unwrap_or_default();
-                        builder.add_document(&doc_id, WorkspaceType::FieldCraft, &win.document_name, "fieldcraft", bytes, false);
+                        }))
+                        .unwrap_or_default();
+                        builder.add_document(
+                            &doc_id,
+                            WorkspaceType::FieldCraft,
+                            &win.document_name,
+                            "fieldcraft",
+                            bytes,
+                            false,
+                        );
                     }
                 }
                 WorkspaceType::PcbCraft => {
-                    builder.add_document(&doc_id, WorkspaceType::PcbCraft, &win.document_name, "pcbcraft", b"PCBCRAFT_DATA".to_vec(), false);
+                    builder.add_document(
+                        &doc_id,
+                        WorkspaceType::PcbCraft,
+                        &win.document_name,
+                        "pcbcraft",
+                        b"PCBCRAFT_DATA".to_vec(),
+                        false,
+                    );
                 }
             }
         }
@@ -181,9 +242,15 @@ impl WindowManager {
         for (i, doc_entry) in reader.manifest.documents.iter().enumerate() {
             let win_id = WindowId(i as u64 + 1);
             let mut window = match doc_entry.module {
-                WorkspaceType::SolidCraft => DocumentWindow::new_solidcraft(win_id.clone(), &doc_entry.display_name),
-                WorkspaceType::FieldCraft => DocumentWindow::new_fieldcraft(win_id.clone(), &doc_entry.display_name),
-                WorkspaceType::PcbCraft => DocumentWindow::new_solidcraft(win_id.clone(), &doc_entry.display_name),
+                WorkspaceType::SolidCraft => {
+                    DocumentWindow::new_solidcraft(win_id.clone(), &doc_entry.display_name)
+                }
+                WorkspaceType::FieldCraft => {
+                    DocumentWindow::new_fieldcraft(win_id.clone(), &doc_entry.display_name)
+                }
+                WorkspaceType::PcbCraft => {
+                    DocumentWindow::new_solidcraft(win_id.clone(), &doc_entry.display_name)
+                }
             };
             window.file_path = Some(package_path.clone());
             self.windows.insert(win_id.clone(), window);

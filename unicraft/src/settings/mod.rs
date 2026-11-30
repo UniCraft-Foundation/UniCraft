@@ -1,9 +1,7 @@
 //! Central UniCraft Settings window and settings hierarchy adapter.
 
 use egui::{Align, Color32, Context, Layout, Ui, Vec2};
-use unicraft_shared::{
-    ThemeMode, UniCraftConfig, WorkspaceType,
-};
+use unicraft_shared::{ThemeMode, UniCraftConfig, WorkspaceType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -91,9 +89,17 @@ impl SettingsModal {
                             );
                             ui.add_space(4.0);
 
-                            self.tab_button(ui, SettingsTab::SolidCraftSettings, "SolidCraft Settings");
+                            self.tab_button(
+                                ui,
+                                SettingsTab::SolidCraftSettings,
+                                "SolidCraft Settings",
+                            );
                             self.tab_button(ui, SettingsTab::PcbCraftSettings, "PCBCraft Settings");
-                            self.tab_button(ui, SettingsTab::FieldCraftSettings, "FieldCraft Settings");
+                            self.tab_button(
+                                ui,
+                                SettingsTab::FieldCraftSettings,
+                                "FieldCraft Settings",
+                            );
                         },
                     );
 
@@ -104,41 +110,39 @@ impl SettingsModal {
                         ui.available_size(),
                         Layout::top_down(Align::Min),
                         |ui| {
-                            egui::ScrollArea::vertical().show(ui, |ui| {
-                                match self.active_tab {
-                                    SettingsTab::General => {
-                                        changed |= self.ui_general(ui, config);
-                                    }
-                                    SettingsTab::Appearance => {
-                                        changed |= self.ui_appearance(ui, config);
-                                    }
-                                    SettingsTab::BackgroundGrid => {
-                                        changed |= self.ui_background_grid(ui, config);
-                                    }
-                                    SettingsTab::FontsTypography => {
-                                        changed |= self.ui_fonts(ui, config);
-                                    }
-                                    SettingsTab::InterfaceScale => {
-                                        changed |= self.ui_scale(ui, config);
-                                    }
-                                    SettingsTab::Navigation => {
-                                        changed |= self.ui_navigation(ui, config);
-                                    }
-                                    SettingsTab::AiAssistant => {
-                                        changed |= self.ui_ai(ui, config);
-                                    }
-                                    SettingsTab::ProjectsFiles => {
-                                        changed |= self.ui_projects(ui, config);
-                                    }
-                                    SettingsTab::SolidCraftSettings => {
-                                        self.ui_app_native(ui, WorkspaceType::SolidCraft);
-                                    }
-                                    SettingsTab::PcbCraftSettings => {
-                                        self.ui_app_native(ui, WorkspaceType::PcbCraft);
-                                    }
-                                    SettingsTab::FieldCraftSettings => {
-                                        self.ui_app_native(ui, WorkspaceType::FieldCraft);
-                                    }
+                            egui::ScrollArea::vertical().show(ui, |ui| match self.active_tab {
+                                SettingsTab::General => {
+                                    changed |= self.ui_general(ui, config);
+                                }
+                                SettingsTab::Appearance => {
+                                    changed |= self.ui_appearance(ui, config);
+                                }
+                                SettingsTab::BackgroundGrid => {
+                                    changed |= self.ui_background_grid(ui, config);
+                                }
+                                SettingsTab::FontsTypography => {
+                                    changed |= self.ui_fonts(ui, config);
+                                }
+                                SettingsTab::InterfaceScale => {
+                                    changed |= self.ui_scale(ui, config);
+                                }
+                                SettingsTab::Navigation => {
+                                    changed |= self.ui_navigation(ui, config);
+                                }
+                                SettingsTab::AiAssistant => {
+                                    changed |= self.ui_ai(ui, config);
+                                }
+                                SettingsTab::ProjectsFiles => {
+                                    changed |= self.ui_projects(ui, config);
+                                }
+                                SettingsTab::SolidCraftSettings => {
+                                    self.ui_app_native(ui, WorkspaceType::SolidCraft);
+                                }
+                                SettingsTab::PcbCraftSettings => {
+                                    self.ui_app_native(ui, WorkspaceType::PcbCraft);
+                                }
+                                SettingsTab::FieldCraftSettings => {
+                                    self.ui_app_native(ui, WorkspaceType::FieldCraft);
                                 }
                             });
                         },
@@ -229,7 +233,11 @@ impl SettingsModal {
                     .selectable_value(&mut config.appearance.theme_mode, ThemeMode::Light, "Light")
                     .changed()
                 || ui
-                    .selectable_value(&mut config.appearance.theme_mode, ThemeMode::System, "System")
+                    .selectable_value(
+                        &mut config.appearance.theme_mode,
+                        ThemeMode::System,
+                        "System",
+                    )
                     .changed()
             {
                 changed = true;
@@ -254,7 +262,10 @@ impl SettingsModal {
         ui.horizontal(|ui| {
             ui.label("Grid Spacing:");
             if ui
-                .add(egui::DragValue::new(&mut config.background_grid.grid_spacing).range(0.1..=100.0))
+                .add(
+                    egui::DragValue::new(&mut config.background_grid.grid_spacing)
+                        .range(0.1..=100.0),
+                )
                 .changed()
             {
                 changed = true;
@@ -272,7 +283,10 @@ impl SettingsModal {
         ui.horizontal(|ui| {
             ui.label("UI Font Size:");
             if ui
-                .add(egui::Slider::new(&mut config.fonts.ui_font_size, 10.0..=20.0))
+                .add(egui::Slider::new(
+                    &mut config.fonts.ui_font_size,
+                    10.0..=20.0,
+                ))
                 .changed()
             {
                 changed = true;
@@ -306,7 +320,10 @@ impl SettingsModal {
         ui.add_space(8.0);
 
         if ui
-            .checkbox(&mut config.navigation.invert_zoom, "Invert Mouse Wheel Zoom")
+            .checkbox(
+                &mut config.navigation.invert_zoom,
+                "Invert Mouse Wheel Zoom",
+            )
             .changed()
         {
             changed = true;
