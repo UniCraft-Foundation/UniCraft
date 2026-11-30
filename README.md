@@ -1,4 +1,8 @@
-# Unified Engineering Suite
+<p align="center">
+  <img src="unicraft/assets/branding/unicraft-logo-dark.svg" alt="Unicraft Logo" width="200" />
+</p>
+
+<h1 align="center">Unified Engineering Suite</h1>
 
 [![UniCraft CI](https://github.com/UniCraft-Foundation/UniCraft/actions/workflows/ci.yml/badge.svg)](https://github.com/UniCraft-Foundation/UniCraft/actions/workflows/ci.yml)
 [![UniCraft Release](https://github.com/UniCraft-Foundation/UniCraft/actions/workflows/release.yml/badge.svg)](https://github.com/UniCraft-Foundation/UniCraft/actions/workflows/release.yml)
