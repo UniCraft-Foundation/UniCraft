@@ -259,11 +259,12 @@ impl UniCraftApp {
                             );
 
                             let _ = model.session.execute(
-                                "model.section.solid",
+                                "model.section.create",
                                 &serde_json::json!({
                                     "name": format!("{}_section", b.name),
                                     "set": b.name,
-                                    "material": mat_name
+                                    "material": mat_name,
+                                    "kind": {"type": "solid"}
                                 }),
                             );
                         }
@@ -606,7 +607,91 @@ mod tests {
 
         let mut fieldcraft = ModelApp::new(fieldcraft_engine::Session::default());
 
-        // FieldCraft updates material
+        // Direction 1: Sync material from SolidCraft to FieldCraft
+        let shared_sc = unicraft_shared::SharedModel {
+            id: "sc_sync".into(),
+            source_module: unicraft_shared::WorkspaceType::SolidCraft,
+            project_id: "unicraft_project".into(),
+            model_name: "TestComponent".into(),
+            revision: 1,
+            timestamp_ms: 100,
+            file_path: std::path::PathBuf::new(),
+            geometry_format: "step".into(),
+            sync_status: unicraft_shared::SyncStatus::Synced,
+            error_message: None,
+            bodies: vec![unicraft_shared::BodySyncInfo {
+                name: "Body1".to_string(),
+                material: Some("Steel".to_string()),
+                visible: true,
+            }],
+            materials: Vec::new(),
+        };
+
+        {
+            let mut mgr = unicraft_shared::sync_manager().lock().unwrap();
+            mgr.publish(shared_sc);
+        }
+
+        if let Ok(mgr) = unicraft_shared::sync_manager().lock()
+            && let Some(active) = mgr.active_model()
+            && active.source_module == unicraft_shared::WorkspaceType::SolidCraft
+        {
+            for b in &active.bodies {
+                if let Some(mat_name) = &b.material {
+                    fieldcraft
+                        .session
+                        .execute(
+                            "model.material.create",
+                            &serde_json::json!({
+                                "name": mat_name,
+                                "elastic": {
+                                    "type": "isotropic",
+                                    "young": 210000.0,
+                                    "poisson": 0.3
+                                }
+                            }),
+                        )
+                        .unwrap();
+
+                    fieldcraft
+                        .session
+                        .execute(
+                            "model.set.create",
+                            &serde_json::json!({
+                                "name": b.name,
+                                "geometry": [{"body": b.name}]
+                            }),
+                        )
+                        .unwrap();
+
+                    fieldcraft
+                        .session
+                        .execute(
+                            "model.section.create",
+                            &serde_json::json!({
+                                "name": format!("{}_section", b.name),
+                                "set": b.name,
+                                "material": mat_name,
+                                "kind": {"type": "solid"}
+                            }),
+                        )
+                        .unwrap();
+                }
+            }
+        }
+
+        assert!(fieldcraft.session.model.section("Body1_section").is_some());
+        assert_eq!(
+            fieldcraft
+                .session
+                .model
+                .section("Body1_section")
+                .unwrap()
+                .material,
+            "Steel"
+        );
+
+        // Direction 2: FieldCraft updates material and syncs back to SolidCraft
         fieldcraft
             .session
             .execute(
@@ -621,9 +706,9 @@ mod tests {
         fieldcraft
             .session
             .execute(
-                "model.section.create",
+                "model.section.edit",
                 &serde_json::json!({
-                    "name": "Body1_sec",
+                    "name": "Body1_section",
                     "set": "Body1",
                     "material": "Aluminium",
                     "kind": {"type": "solid"}
@@ -631,7 +716,7 @@ mod tests {
             )
             .unwrap();
 
-        let shared = unicraft_shared::SharedModel {
+        let shared_fc = unicraft_shared::SharedModel {
             id: "fc_sync".into(),
             source_module: unicraft_shared::WorkspaceType::FieldCraft,
             project_id: "unicraft_project".into(),
@@ -652,7 +737,7 @@ mod tests {
 
         {
             let mut mgr = unicraft_shared::sync_manager().lock().unwrap();
-            mgr.publish(shared);
+            mgr.publish(shared_fc);
         }
 
         // Apply sync back to SolidCraft
