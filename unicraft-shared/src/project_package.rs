@@ -125,27 +125,35 @@ impl UcrfPackageBuilder {
     pub fn save_to_file(&self, destination_path: &Path) -> Result<(), String> {
         let temp_path = destination_path.with_extension("ucrf.tmp");
 
-        let file = File::create(&temp_path).map_err(|e| format!("Failed to create package file: {e}"))?;
+        let file =
+            File::create(&temp_path).map_err(|e| format!("Failed to create package file: {e}"))?;
         let mut zip = ZipWriter::new(file);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
         // 1. Manifest
         let manifest_json = serde_json::to_string_pretty(&self.manifest).map_err(|e| e.to_string())?;
-        zip.start_file(MANIFEST_PATH, options).map_err(|e| e.to_string())?;
-        zip.write_all(manifest_json.as_bytes()).map_err(|e| e.to_string())?;
+        zip.start_file(MANIFEST_PATH, options)
+            .map_err(|e| e.to_string())?;
+        zip.write_all(manifest_json.as_bytes())
+            .map_err(|e| e.to_string())?;
 
         // 2. Relationships
         let rel_json = serde_json::to_string_pretty(&self.relationships).map_err(|e| e.to_string())?;
-        zip.start_file(RELATIONSHIPS_PATH, options).map_err(|e| e.to_string())?;
-        zip.write_all(rel_json.as_bytes()).map_err(|e| e.to_string())?;
+        zip.start_file(RELATIONSHIPS_PATH, options)
+            .map_err(|e| e.to_string())?;
+        zip.write_all(rel_json.as_bytes())
+            .map_err(|e| e.to_string())?;
 
         // 3. Metadata
         let meta_json = serde_json::to_string_pretty(&serde_json::json!({
             "unicraft_version": UCRF_VERSION,
             "saved_at_ms": self.manifest.modified_timestamp_ms,
-        })).map_err(|e| e.to_string())?;
-        zip.start_file(METADATA_PATH, options).map_err(|e| e.to_string())?;
-        zip.write_all(meta_json.as_bytes()).map_err(|e| e.to_string())?;
+        }))
+        .map_err(|e| e.to_string())?;
+        zip.start_file(METADATA_PATH, options)
+            .map_err(|e| e.to_string())?;
+        zip.write_all(meta_json.as_bytes())
+            .map_err(|e| e.to_string())?;
 
         // 4. Documents
         for (path, bytes) in &self.document_bytes {
@@ -159,10 +167,12 @@ impl UcrfPackageBuilder {
             zip.write_all(bytes).map_err(|e| e.to_string())?;
         }
 
-        zip.finish().map_err(|e| format!("Failed to finalize package ZIP: {e}"))?;
+        zip.finish()
+            .map_err(|e| format!("Failed to finalize package ZIP: {e}"))?;
 
         // Atomic swap
-        std::fs::rename(&temp_path, destination_path).map_err(|e| format!("Failed atomic save swap: {e}"))?;
+        std::fs::rename(&temp_path, destination_path)
+            .map_err(|e| format!("Failed atomic save swap: {e}"))?;
 
         Ok(())
     }
@@ -178,15 +188,21 @@ pub struct UcrfPackageReader {
 impl UcrfPackageReader {
     pub fn open(package_path: &Path) -> Result<Self, String> {
         let file = File::open(package_path).map_err(|e| format!("Failed to open package: {e}"))?;
-        let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP container format: {e}"))?;
+        let mut archive =
+            ZipArchive::new(file).map_err(|e| format!("Invalid ZIP container format: {e}"))?;
 
         let manifest_str = {
-            let mut manifest_file = archive.by_name(MANIFEST_PATH).map_err(|_| "Missing project-manifest.json in .ucrf package".to_string())?;
+            let mut manifest_file = archive
+                .by_name(MANIFEST_PATH)
+                .map_err(|_| "Missing project-manifest.json in .ucrf package".to_string())?;
             let mut s = String::new();
-            manifest_file.read_to_string(&mut s).map_err(|e| e.to_string())?;
+            manifest_file
+                .read_to_string(&mut s)
+                .map_err(|e| e.to_string())?;
             s
         };
-        let manifest: ProjectManifest = serde_json::from_str(&manifest_str).map_err(|e| format!("Corrupt manifest: {e}"))?;
+        let manifest: ProjectManifest = serde_json::from_str(&manifest_str)
+            .map_err(|e| format!("Corrupt manifest: {e}"))?;
 
         let relationships = {
             if let Ok(mut rel_file) = archive.by_name(RELATIONSHIPS_PATH) {
@@ -224,7 +240,9 @@ impl UcrfPackageReader {
     }
 
     pub fn get_document_content(&self, doc_entry: &DocumentEntry) -> Option<&[u8]> {
-        self.document_data.get(&doc_entry.internal_path).map(|v| v.as_slice())
+        self.document_data
+            .get(&doc_entry.internal_path)
+            .map(|v| v.as_slice())
     }
 }
 
@@ -239,9 +257,27 @@ mod tests {
         let ucrf_file = temp_dir.join("test_project.ucrf");
 
         let mut builder = UcrfPackageBuilder::new("Aircraft Project", "proj_123");
-        let sc_doc_id = builder.add_document("aircraft_A", WorkspaceType::SolidCraft, "Aircraft A Wing", "step", b"STEP_GEOMETRY_DATA".to_vec(), true);
-        let fc_doc_id = builder.add_document("aircraft_A_flow", WorkspaceType::FieldCraft, "Aircraft A Flow", "fieldcraft", b"SIMULATION_DATA".to_vec(), false);
-        builder.add_link(&sc_doc_id, &fc_doc_id, "solidcraft_to_fieldcraft_geometry");
+        let sc_doc_id = builder.add_document(
+            "aircraft_A",
+            WorkspaceType::SolidCraft,
+            "Aircraft A Wing",
+            "step",
+            b"STEP_GEOMETRY_DATA".to_vec(),
+            true,
+        );
+        let fc_doc_id = builder.add_document(
+            "aircraft_A_flow",
+            WorkspaceType::FieldCraft,
+            "Aircraft A Flow",
+            "fieldcraft",
+            b"SIMULATION_DATA".to_vec(),
+            false,
+        );
+        builder.add_link(
+            &sc_doc_id,
+            &fc_doc_id,
+            "solidcraft_to_fieldcraft_geometry",
+        );
 
         builder.save_to_file(&ucrf_file).unwrap();
         assert!(ucrf_file.exists());
@@ -251,7 +287,12 @@ mod tests {
         assert_eq!(reader.manifest.documents.len(), 2);
         assert_eq!(reader.relationships.links.len(), 1);
 
-        let sc_doc = reader.manifest.documents.iter().find(|d| d.module == WorkspaceType::SolidCraft).unwrap();
+        let sc_doc = reader
+            .manifest
+            .documents
+            .iter()
+            .find(|d| d.module == WorkspaceType::SolidCraft)
+            .unwrap();
         let content = reader.get_document_content(sc_doc).unwrap();
         assert_eq!(content, b"STEP_GEOMETRY_DATA");
 
