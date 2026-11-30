@@ -655,18 +655,17 @@ mod tests {
         }
 
         // Apply sync back to SolidCraft
-        if let Ok(mgr) = unicraft_shared::sync_manager().lock() {
-            if let Some(active) = mgr.active_model() {
-                if active.source_module == unicraft_shared::WorkspaceType::FieldCraft {
-                    for b in &active.bodies {
-                        if let Some(mat) = &b.material {
-                            solve
-                                .session
-                                .doc_mut()
-                                .materials
-                                .insert(b.name.clone(), mat.clone());
-                        }
-                    }
+        if let Ok(mgr) = unicraft_shared::sync_manager().lock()
+            && let Some(active) = mgr.active_model()
+            && active.source_module == unicraft_shared::WorkspaceType::FieldCraft
+        {
+            for b in &active.bodies {
+                if let Some(mat) = &b.material {
+                    solve
+                        .session
+                        .doc_mut()
+                        .materials
+                        .insert(b.name.clone(), mat.clone());
                 }
             }
         }
