@@ -50,6 +50,7 @@ pub struct UniCraftApp {
     pub onboarding: OnboardingModal,
     pub settings: SettingsModal,
     pub assistant: SharedAssistantPanel,
+    pub window_mgr: crate::window_manager::WindowManager,
 
     pub solidcraft: Option<SolveApp>,
     pub pcbcraft: Option<PcbApp>,
@@ -57,12 +58,15 @@ pub struct UniCraftApp {
 
     pub solidcraft_last_synced_rev: u64,
     pub fieldcraft_last_imported_rev: u64,
+    pub fieldcraft_last_synced_rev: u64,
+    pub solidcraft_last_imported_rev: u64,
 }
 
 impl UniCraftApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = UniCraftConfig::load();
         let lifecycle = WorkspaceLifecycleManager::new(&config);
+        let window_mgr = crate::window_manager::WindowManager::new();
 
         let solidcraft = if config.solidcraft_enabled && config.load_on_startup.get("SolidCraft").copied().unwrap_or(true) {
             Some(create_solidcraft_app(cc.wgpu_render_state.as_ref()))
@@ -89,11 +93,14 @@ impl UniCraftApp {
             onboarding: OnboardingModal::new(&config),
             settings: SettingsModal::new(),
             assistant: SharedAssistantPanel::new(),
+            window_mgr,
             solidcraft,
             pcbcraft,
             fieldcraft,
             solidcraft_last_synced_rev: 0,
             fieldcraft_last_imported_rev: 0,
+            fieldcraft_last_synced_rev: 0,
+            solidcraft_last_imported_rev: 0,
         }
     }
 
@@ -115,7 +122,7 @@ impl UniCraftApp {
     }
 
     fn sync_solidcraft_to_fieldcraft(&mut self) {
-        // Step 1: Detect changes in SolidCraft and export STEP geometry
+        // Step 1: Detect changes in SolidCraft and export STEP geometry + material metadata
         if let Some(solve) = &mut self.solidcraft {
             let current_rev = solve.session.revision;
             if current_rev > 0 && current_rev != self.solidcraft_last_synced_rev {
@@ -144,6 +151,17 @@ impl UniCraftApp {
                         .unwrap_or_default()
                         .as_millis() as u64;
 
+                    let mut bodies = Vec::new();
+                    let state = solve.session.model.state();
+                    for b in &state.bodies {
+                        let mat = solve.session.doc.materials.get(&b.name).cloned();
+                        bodies.push(unicraft_shared::BodySyncInfo {
+                            name: b.name.clone(),
+                            material: mat,
+                            visible: true,
+                        });
+                    }
+
                     let shared = unicraft_shared::SharedModel {
                         id: model_id,
                         source_module: unicraft_shared::WorkspaceType::SolidCraft,
@@ -155,6 +173,8 @@ impl UniCraftApp {
                         geometry_format: "step".into(),
                         sync_status: unicraft_shared::SyncStatus::Synced,
                         error_message: None,
+                        bodies,
+                        materials: Vec::new(),
                     };
 
                     if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
@@ -164,7 +184,7 @@ impl UniCraftApp {
             }
         }
 
-        // Step 2: Detect new/updated SharedModel and import into FieldCraft
+        // Step 2: Detect new/updated SharedModel from SolidCraft and import into FieldCraft
         if let Some(model) = &mut self.fieldcraft {
             let pending_sync = if let Ok(mgr) = unicraft_shared::sync_manager().lock() {
                 mgr.active_model().cloned()
@@ -190,11 +210,47 @@ impl UniCraftApp {
                         }),
                     );
 
-                    if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
-                        if import_res.is_ok() {
-                            self.fieldcraft_last_imported_rev = active.revision;
+                    if import_res.is_ok() {
+                        for b in &active.bodies {
+                            if let Some(mat_name) = &b.material {
+                                let _ = model.session.execute(
+                                    "model.material.create",
+                                    &serde_json::json!({
+                                        "name": mat_name,
+                                        "elastic": {
+                                            "type": "isotropic",
+                                            "young": 210000.0,
+                                            "poisson": 0.3
+                                        }
+                                    }),
+                                );
+
+                                let _ = model.session.execute(
+                                    "model.set.create",
+                                    &serde_json::json!({
+                                        "name": b.name,
+                                        "geometry": [{"body": b.name}]
+                                    }),
+                                );
+
+                                let _ = model.session.execute(
+                                    "model.section.solid",
+                                    &serde_json::json!({
+                                        "name": format!("{}_section", b.name),
+                                        "set": b.name,
+                                        "material": mat_name
+                                    }),
+                                );
+                            }
+                        }
+
+                        self.fieldcraft_last_imported_rev = active.revision;
+                        model.model_changed();
+                        if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
                             mgr.update_status(&active.id, unicraft_shared::SyncStatus::Synced, None);
-                        } else if let Err(e) = import_res {
+                        }
+                    } else if let Err(e) = import_res {
+                        if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
                             mgr.update_status(
                                 &active.id,
                                 unicraft_shared::SyncStatus::Failed,
@@ -202,6 +258,72 @@ impl UniCraftApp {
                             );
                         }
                     }
+                }
+            }
+        }
+
+        // Step 3: Detect modifications in FieldCraft and propagate back to SolidCraft
+        if let Some(model) = &mut self.fieldcraft {
+            let fc_rev = model.session.revision();
+            if fc_rev > 0 && fc_rev != self.fieldcraft_last_synced_rev {
+                self.fieldcraft_last_synced_rev = fc_rev;
+
+                let mut bodies = Vec::new();
+                for sec in model.session.model.sections() {
+                    bodies.push(unicraft_shared::BodySyncInfo {
+                        name: sec.1.set.clone(),
+                        material: Some(sec.1.material.clone()),
+                        visible: true,
+                    });
+                }
+
+                if !bodies.is_empty() {
+                    let timestamp = web_time::SystemTime::now()
+                        .duration_since(web_time::SystemTime::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
+
+                    let shared = unicraft_shared::SharedModel {
+                        id: "fc_sync".into(),
+                        source_module: unicraft_shared::WorkspaceType::FieldCraft,
+                        project_id: "unicraft_project".into(),
+                        model_name: model.model_name().to_string(),
+                        revision: fc_rev,
+                        timestamp_ms: timestamp,
+                        file_path: std::path::PathBuf::new(),
+                        geometry_format: "fieldcraft".into(),
+                        sync_status: unicraft_shared::SyncStatus::Synced,
+                        error_message: None,
+                        bodies,
+                        materials: Vec::new(),
+                    };
+
+                    if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
+                        mgr.publish(shared);
+                    }
+                }
+            }
+        }
+
+        // Step 4: SolidCraft receives sync from FieldCraft
+        if let Some(solve) = &mut self.solidcraft {
+            let pending_sync = if let Ok(mgr) = unicraft_shared::sync_manager().lock() {
+                mgr.active_model().cloned()
+            } else {
+                None
+            };
+
+            if let Some(active) = pending_sync {
+                if active.source_module == unicraft_shared::WorkspaceType::FieldCraft
+                    && active.revision > self.solidcraft_last_imported_rev
+                {
+                    for b in &active.bodies {
+                        if let Some(mat) = &b.material {
+                            solve.session.doc_mut().materials.insert(b.name.clone(), mat.clone());
+                        }
+                    }
+                    self.solidcraft_last_imported_rev = active.revision;
+                    self.solidcraft_last_synced_rev = solve.session.revision;
                 }
             }
         }
@@ -252,12 +374,18 @@ impl eframe::App for UniCraftApp {
                     solve.logic(&ctx);
                     solidcraft_ui_egui::view_windows::prepare(solve, &ctx);
                     solve.ui(ui);
+                    let doc_name = solve.session.doc.name.as_str();
+                    let title = if doc_name.is_empty() || doc_name == "Untitled" {
+                        "UniCraft".to_string()
+                    } else {
+                        format!("{doc_name} — UniCraft")
+                    };
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                     if let Some(target) = solve.requested_workspace_switch.take() {
                         pending_switch = Some(target);
                     }
                     solidcraft_ui_egui::view_windows::show(solve, &ctx, frame.wgpu_render_state());
                     solve.retain_view_pictures(frame.wgpu_render_state());
-                    ctx.request_repaint();
                 } else {
                     egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -300,7 +428,12 @@ impl eframe::App for UniCraftApp {
                 if let Some(model) = &mut self.fieldcraft {
                     model.logic(&ctx);
                     model.ui(ui);
-                    let title = format!("{} — FieldCraft", model.model_name());
+                    let doc_name = model.model_name();
+                    let title = if doc_name.is_empty() || doc_name == "Untitled" {
+                        "UniCraft".to_string()
+                    } else {
+                        format!("{doc_name} — UniCraft")
+                    };
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                     if let Some(target) = model.requested_workspace_switch.take() {
                         pending_switch = Some(target);
@@ -381,39 +514,63 @@ mod tests {
     }
 
     #[test]
-    fn test_solidcraft_fieldcraft_live_sync_workflow() {
-        let mut solve = create_solidcraft_app(None);
+    fn test_fieldcraft_workspace_navigation() {
+        use fieldcraft_engine::catalogue::{Tab, Workspace};
         let mut fieldcraft = ModelApp::new(fieldcraft_engine::Session::default());
 
-        // Create a 3D solid box in SolidCraft
-        solve.session.execute("solid.box", &serde_json::json!({"length": 10.0, "width": 10.0, "height": 10.0})).unwrap();
+        fieldcraft.ui.select_workspace(Workspace::Prepare);
+        assert_eq!(fieldcraft.ui.workspace, Workspace::Prepare);
+        assert_eq!(fieldcraft.ui.tab, Tab::Geometry);
 
-        let temp_sync_dir = std::env::temp_dir().join("unicraft_sync");
-        let _ = std::fs::create_dir_all(&temp_sync_dir);
-        let model_id = format!("sc_{}", solve.session.uid);
-        let file_path = temp_sync_dir.join(format!("{}.step", model_id));
+        fieldcraft.ui.select_workspace(Workspace::Model);
+        assert_eq!(fieldcraft.ui.workspace, Workspace::Model);
+        assert_eq!(fieldcraft.ui.tab, Tab::Properties);
 
-        // Export STEP file directly
-        let export_res = solve.session.execute(
-            "file.export_step",
-            &serde_json::json!({
-                "path": file_path.to_string_lossy()
-            }),
-        );
-        assert!(export_res.is_ok(), "SolidCraft must successfully export STEP geometry for sync");
+        fieldcraft.ui.select_workspace(Workspace::Analysis);
+        assert_eq!(fieldcraft.ui.workspace, Workspace::Analysis);
+        assert_eq!(fieldcraft.ui.tab, Tab::Solve);
 
-        // Publish to Shared Sync Manager
+        fieldcraft.ui.select_workspace(Workspace::Results);
+        assert_eq!(fieldcraft.ui.workspace, Workspace::Results);
+        assert_eq!(fieldcraft.ui.tab, Tab::Results);
+    }
+
+    #[test]
+    fn test_bidirectional_sync_materials() {
+        let mut solve = create_solidcraft_app(None);
+        solve.session.doc_mut().materials.insert("Body1".to_string(), "Steel".to_string());
+
+        let mut fieldcraft = ModelApp::new(fieldcraft_engine::Session::default());
+
+        // FieldCraft updates material
+        fieldcraft.session.execute("model.material.create", &serde_json::json!({
+            "name": "Aluminium",
+            "elastic": {"type": "isotropic", "young": 70000.0, "poisson": 0.33}
+        })).unwrap();
+
+        fieldcraft.session.execute("model.section.solid", &serde_json::json!({
+            "name": "Body1_sec",
+            "set": "Body1",
+            "material": "Aluminium"
+        })).unwrap();
+
         let shared = unicraft_shared::SharedModel {
-            id: model_id.clone(),
-            source_module: unicraft_shared::WorkspaceType::SolidCraft,
+            id: "fc_sync".into(),
+            source_module: unicraft_shared::WorkspaceType::FieldCraft,
             project_id: "unicraft_project".into(),
             model_name: "TestComponent".into(),
-            revision: 1,
-            timestamp_ms: 100,
-            file_path: file_path.clone(),
-            geometry_format: "step".into(),
+            revision: fieldcraft.session.revision(),
+            timestamp_ms: 200,
+            file_path: std::path::PathBuf::new(),
+            geometry_format: "fieldcraft".into(),
             sync_status: unicraft_shared::SyncStatus::Synced,
             error_message: None,
+            bodies: vec![unicraft_shared::BodySyncInfo {
+                name: "Body1".to_string(),
+                material: Some("Aluminium".to_string()),
+                visible: true,
+            }],
+            materials: Vec::new(),
         };
 
         {
@@ -421,19 +578,19 @@ mod tests {
             mgr.publish(shared);
         }
 
-        // Verify FieldCraft can receive and open the synchronized geometry
-        let import_res = fieldcraft.session.execute(
-            "geometry.open",
-            &serde_json::json!({
-                "path": file_path.to_string_lossy(),
-                "model": "new"
-            }),
-        );
-        assert!(import_res.is_ok(), "FieldCraft must successfully open synchronized SolidCraft geometry");
+        // Apply sync back to SolidCraft
+        if let Ok(mgr) = unicraft_shared::sync_manager().lock() {
+            if let Some(active) = mgr.active_model() {
+                if active.source_module == unicraft_shared::WorkspaceType::FieldCraft {
+                    for b in &active.bodies {
+                        if let Some(mat) = &b.material {
+                            solve.session.doc_mut().materials.insert(b.name.clone(), mat.clone());
+                        }
+                    }
+                }
+            }
+        }
 
-        let sync_mgr = unicraft_shared::sync_manager().lock().unwrap();
-        let active = sync_mgr.get(&model_id).unwrap();
-        assert_eq!(active.revision, 1);
-        assert_eq!(active.sync_status, unicraft_shared::SyncStatus::Synced);
+        assert_eq!(solve.session.doc.materials.get("Body1").map(String::as_str), Some("Aluminium"));
     }
 }

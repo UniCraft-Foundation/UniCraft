@@ -77,6 +77,10 @@ pub fn draw_workspace_icon_fallback(ui: &mut Ui, workspace: WorkspaceType, rect:
     }
 }
 
+pub fn draw_unicraft_mark(ui: &mut Ui, rect: Rect) {
+    solidcraft_ui_kit::app_bar::paint_unicraft_mark(ui.painter(), rect.center());
+}
+
 pub fn draw_workspace_icon(ui: &mut Ui, workspace: WorkspaceType, rect: Rect, _active: bool) {
     let painter = ui.painter();
     let center = rect.center();

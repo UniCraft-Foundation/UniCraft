@@ -8213,6 +8213,7 @@ dependencies = [
  "solidcraft-ui-kit",
  "thiserror 2.0.21",
  "web-time",
+ "zip",
 ]
 
 [[package]]

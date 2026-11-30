@@ -25,6 +25,21 @@ impl SyncStatus {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct BodySyncInfo {
+    pub name: String,
+    pub material: Option<String>,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct MaterialSyncInfo {
+    pub name: String,
+    pub young_modulus: Option<f64>,
+    pub poisson_ratio: Option<f64>,
+    pub density: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedModel {
     pub id: String,
@@ -37,6 +52,10 @@ pub struct SharedModel {
     pub geometry_format: String,
     pub sync_status: SyncStatus,
     pub error_message: Option<String>,
+    #[serde(default)]
+    pub bodies: Vec<BodySyncInfo>,
+    #[serde(default)]
+    pub materials: Vec<MaterialSyncInfo>,
 }
 
 #[derive(Debug, Default)]
@@ -110,6 +129,17 @@ mod tests {
             geometry_format: "step".into(),
             sync_status: SyncStatus::Synced,
             error_message: None,
+            bodies: vec![BodySyncInfo {
+                name: "Bracket".into(),
+                material: Some("Steel".into()),
+                visible: true,
+            }],
+            materials: vec![MaterialSyncInfo {
+                name: "Steel".into(),
+                young_modulus: Some(210000.0),
+                poisson_ratio: Some(0.3),
+                density: Some(7.85e-9),
+            }],
         };
 
         mgr.publish(model.clone());

@@ -7,6 +7,7 @@ mod navigation;
 mod onboarding;
 mod project_manager;
 mod settings;
+mod window_manager;
 mod workspace;
 
 use app::UniCraftApp;
