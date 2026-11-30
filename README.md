@@ -1,4 +1,4 @@
-# UniCraft — Unified Engineering Suite
+# Unified Engineering Suite
 
 [![UniCraft CI](https://github.com/UniCraft-Foundation/UniCraft/actions/workflows/ci.yml/badge.svg)](https://github.com/UniCraft-Foundation/UniCraft/actions/workflows/ci.yml)
 [![UniCraft Release](https://github.com/UniCraft-Foundation/UniCraft/actions/workflows/release.yml/badge.svg)](https://github.com/UniCraft-Foundation/UniCraft/actions/workflows/release.yml)

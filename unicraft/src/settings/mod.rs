@@ -31,6 +31,7 @@ impl SettingsModal {
         }
     }
 
+    #[allow(dead_code)]
     pub fn open(&mut self) {
         self.open = true;
     }

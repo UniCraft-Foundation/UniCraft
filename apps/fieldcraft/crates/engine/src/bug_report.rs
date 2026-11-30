@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::crash::without_home;
 
 /// The issue form.
-pub const ISSUE_URL: &str = "https://github.com/UniCraft-Foundation/UniCraft/issues/new";
+pub const ISSUE_URL: &str = "https://github.com/tangency-labs/fieldcraft/issues/new";
 /// The longest link a draft opens: GitHub refuses new-issue links much past 8 KB.
 pub const MAX_URL: usize = 7000;
 /// The session file a draft attaches.

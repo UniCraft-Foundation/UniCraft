@@ -322,13 +322,11 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
             for action in &out.actions {
                 if let app_bar::BarAction::Pill { id } = action {
-                    if let Some(target) = id.strip_prefix("ws:") {
-                        match target {
-                            "SolidCraft" => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::SolidCraft),
-                            "PCBCraft" => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::PcbCraft),
-                            "FieldCraft" => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::FieldCraft),
-                            _ => {}
-                        }
+                    match id.strip_prefix("ws:") {
+                        Some("SolidCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::SolidCraft),
+                        Some("PCBCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::PcbCraft),
+                        Some("FieldCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::FieldCraft),
+                        _ => {}
                     }
                 }
             }

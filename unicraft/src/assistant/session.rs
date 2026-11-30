@@ -22,6 +22,7 @@ pub struct ChatMessage {
 
 pub struct SharedAssistantSession {
     pub messages: Vec<ChatMessage>,
+    #[allow(dead_code)]
     pub project_summary: String,
 }
 

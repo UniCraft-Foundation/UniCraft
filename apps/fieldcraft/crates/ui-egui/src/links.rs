@@ -12,11 +12,8 @@ use solidcraft_ui_kit::app_bar;
 use crate::ModelApp;
 use crate::files::Prefs;
 
-pub const DONATE_URL: &str = "https://ko-fi.com/mouradabidi";
-pub const DISCORD_URL: &str = "https://discord.gg/7GAZf8kQDb";
-pub const GITHUB_URL: &str = "https://github.com/UniCraft-Foundation/UniCraft";
-pub const WEBSITE_URL: &str = "https://www.unicraft.tn";
-pub const DOCS_URL: &str = "https://docs.unicraft.tn";
+pub const DONATE_URL: &str = "https://ko-fi.com/jyviko/tiers";
+pub const DISCORD_URL: &str = "https://discord.gg/FtU4NQNVDH";
 
 /// One link and its pill.
 pub struct Link {

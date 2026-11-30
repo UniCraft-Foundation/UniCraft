@@ -246,6 +246,11 @@ impl UcrfPackageReader {
             .get(&doc_entry.internal_path)
             .map(|v| v.as_slice())
     }
+
+    pub fn get_asset_bytes(&self, relative_path: &str) -> Option<&[u8]> {
+        let key = format!("assets/{}", relative_path.trim_start_matches('/'));
+        self.asset_data.get(&key).map(|v| v.as_slice())
+    }
 }
 
 #[cfg(test)]

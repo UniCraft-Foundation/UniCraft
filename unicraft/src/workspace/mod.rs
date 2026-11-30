@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 //! Workspace lifecycle manager for SolidCraft, PCBCraft, and FieldCraft.
 
 use std::collections::HashMap;
@@ -69,10 +71,12 @@ impl WorkspaceLifecycleManager {
         }
 
         // Set previous active to Inactive (preserving state)
-        if let Some(prev) = self.states.get_mut(&self.active_workspace) {
-            if *prev == WorkspaceState::Active {
-                *prev = WorkspaceState::Inactive;
-            }
+        if let Some(prev) = self
+            .states
+            .get_mut(&self.active_workspace)
+            .filter(|p| **p == WorkspaceState::Active)
+        {
+            *prev = WorkspaceState::Inactive;
         }
 
         // Set target to Active

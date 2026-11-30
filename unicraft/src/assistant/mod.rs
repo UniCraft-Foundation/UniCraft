@@ -26,6 +26,7 @@ impl SharedAssistantPanel {
         }
     }
 
+    #[allow(dead_code)]
     pub fn toggle(&mut self) {
         self.open = !self.open;
     }

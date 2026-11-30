@@ -52,6 +52,7 @@ pub struct UniCraftApp {
     pub onboarding: OnboardingModal,
     pub settings: SettingsModal,
     pub assistant: SharedAssistantPanel,
+    #[allow(dead_code)]
     pub window_mgr: crate::window_manager::WindowManager,
 
     pub solidcraft: Option<SolveApp>,
@@ -212,84 +213,75 @@ impl UniCraftApp {
                 None
             };
 
-            if let Some(active) = pending_sync {
-                if active.source_module == unicraft_shared::WorkspaceType::SolidCraft
-                    && active.revision > self.fieldcraft_last_imported_rev
-                    && active.file_path.exists()
-                {
+            if let Some(active) = pending_sync.filter(|a| {
+                a.source_module == unicraft_shared::WorkspaceType::SolidCraft
+                    && a.revision > self.fieldcraft_last_imported_rev
+                    && a.file_path.exists()
+            }) {
+                if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
+                    mgr.update_status(&active.id, unicraft_shared::SyncStatus::Synchronizing, None);
+                }
+
+                let model_mode = if self.fieldcraft_last_imported_rev == 0 {
+                    "new"
+                } else {
+                    "keep"
+                };
+                let import_res = model.session.execute(
+                    "geometry.open",
+                    &serde_json::json!({
+                        "path": active.file_path.to_string_lossy(),
+                        "model": model_mode
+                    }),
+                );
+
+                if import_res.is_ok() {
+                    for b in &active.bodies {
+                        if let Some(mat_name) = &b.material {
+                            let _ = model.session.execute(
+                                "model.material.create",
+                                &serde_json::json!({
+                                    "name": mat_name,
+                                    "elastic": {
+                                        "type": "isotropic",
+                                        "young": 210000.0,
+                                        "poisson": 0.3
+                                    }
+                                }),
+                            );
+
+                            let _ = model.session.execute(
+                                "model.set.create",
+                                &serde_json::json!({
+                                    "name": b.name,
+                                    "geometry": [{"body": b.name}]
+                                }),
+                            );
+
+                            let _ = model.session.execute(
+                                "model.section.solid",
+                                &serde_json::json!({
+                                    "name": format!("{}_section", b.name),
+                                    "set": b.name,
+                                    "material": mat_name
+                                }),
+                            );
+                        }
+                    }
+
+                    self.fieldcraft_last_imported_rev = active.revision;
+                    model.model_changed();
                     if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
-                        mgr.update_status(
-                            &active.id,
-                            unicraft_shared::SyncStatus::Synchronizing,
-                            None,
-                        );
+                        mgr.update_status(&active.id, unicraft_shared::SyncStatus::Synced, None);
                     }
-
-                    let model_mode = if self.fieldcraft_last_imported_rev == 0 {
-                        "new"
-                    } else {
-                        "keep"
-                    };
-                    let import_res = model.session.execute(
-                        "geometry.open",
-                        &serde_json::json!({
-                            "path": active.file_path.to_string_lossy(),
-                            "model": model_mode
-                        }),
+                } else if let (Err(e), Ok(mut mgr)) =
+                    (import_res, unicraft_shared::sync_manager().lock())
+                {
+                    mgr.update_status(
+                        &active.id,
+                        unicraft_shared::SyncStatus::Failed,
+                        Some(e.to_string()),
                     );
-
-                    if import_res.is_ok() {
-                        for b in &active.bodies {
-                            if let Some(mat_name) = &b.material {
-                                let _ = model.session.execute(
-                                    "model.material.create",
-                                    &serde_json::json!({
-                                        "name": mat_name,
-                                        "elastic": {
-                                            "type": "isotropic",
-                                            "young": 210000.0,
-                                            "poisson": 0.3
-                                        }
-                                    }),
-                                );
-
-                                let _ = model.session.execute(
-                                    "model.set.create",
-                                    &serde_json::json!({
-                                        "name": b.name,
-                                        "geometry": [{"body": b.name}]
-                                    }),
-                                );
-
-                                let _ = model.session.execute(
-                                    "model.section.solid",
-                                    &serde_json::json!({
-                                        "name": format!("{}_section", b.name),
-                                        "set": b.name,
-                                        "material": mat_name
-                                    }),
-                                );
-                            }
-                        }
-
-                        self.fieldcraft_last_imported_rev = active.revision;
-                        model.model_changed();
-                        if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
-                            mgr.update_status(
-                                &active.id,
-                                unicraft_shared::SyncStatus::Synced,
-                                None,
-                            );
-                        }
-                    } else if let Err(e) = import_res {
-                        if let Ok(mut mgr) = unicraft_shared::sync_manager().lock() {
-                            mgr.update_status(
-                                &active.id,
-                                unicraft_shared::SyncStatus::Failed,
-                                Some(e.to_string()),
-                            );
-                        }
-                    }
                 }
             }
         }
@@ -345,22 +337,21 @@ impl UniCraftApp {
                 None
             };
 
-            if let Some(active) = pending_sync {
-                if active.source_module == unicraft_shared::WorkspaceType::FieldCraft
-                    && active.revision > self.solidcraft_last_imported_rev
-                {
-                    for b in &active.bodies {
-                        if let Some(mat) = &b.material {
-                            solve
-                                .session
-                                .doc_mut()
-                                .materials
-                                .insert(b.name.clone(), mat.clone());
-                        }
+            if let Some(active) = pending_sync.filter(|a| {
+                a.source_module == unicraft_shared::WorkspaceType::FieldCraft
+                    && a.revision > self.solidcraft_last_imported_rev
+            }) {
+                for b in &active.bodies {
+                    if let Some(mat) = &b.material {
+                        solve
+                            .session
+                            .doc_mut()
+                            .materials
+                            .insert(b.name.clone(), mat.clone());
                     }
-                    self.solidcraft_last_imported_rev = active.revision;
-                    self.solidcraft_last_synced_rev = solve.session.revision;
                 }
+                self.solidcraft_last_imported_rev = active.revision;
+                self.solidcraft_last_synced_rev = solve.session.revision;
             }
         }
     }
@@ -375,11 +366,14 @@ impl eframe::App for UniCraftApp {
         let ctx = ui.ctx().clone();
         apply_theme(&ctx, &self.config.appearance);
 
-        if self.onboarding.open {
-            if let Some(new_ws) = self.onboarding.ui(&ctx, &mut self.config) {
-                self.lifecycle.switch_to(new_ws);
-                self.ensure_workspace_initialized(&ctx, new_ws);
-            }
+        if let Some(new_ws) = self
+            .onboarding
+            .open
+            .then(|| self.onboarding.ui(&ctx, &mut self.config))
+            .flatten()
+        {
+            self.lifecycle.switch_to(new_ws);
+            self.ensure_workspace_initialized(&ctx, new_ws);
         }
 
         let active_ws = self.lifecycle.active_workspace();
@@ -401,10 +395,10 @@ impl eframe::App for UniCraftApp {
             WorkspaceType::SolidCraft => {
                 if let Some(solve) = &mut self.solidcraft {
                     solve.embed_editor = true;
-                    if solve.viewport.gpu.is_none() {
-                        if let Some(rs) = frame.wgpu_render_state() {
-                            init_solidcraft_gpu(solve, rs);
-                        }
+                    if solve.viewport.gpu.is_none()
+                        && let Some(rs) = frame.wgpu_render_state()
+                    {
+                        init_solidcraft_gpu(solve, rs);
                     }
                     let _language = solve.prepare_text(&ctx);
                     solve.logic(&ctx);

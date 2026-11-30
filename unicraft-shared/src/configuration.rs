@@ -237,14 +237,10 @@ impl UniCraftConfig {
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                if let Ok(config) = serde_json::from_str::<Self>(&content) {
-                    return config;
-                }
-            }
-        }
-        Self::default()
+        fs::read_to_string(&path)
+            .ok()
+            .and_then(|content| serde_json::from_str::<Self>(&content).ok())
+            .unwrap_or_default()
     }
 
     pub fn save(&self) -> Result<(), std::io::Error> {

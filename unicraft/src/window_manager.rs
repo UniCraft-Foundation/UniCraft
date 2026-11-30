@@ -1,11 +1,13 @@
 //! UniCraft Multi-Window Multi-Document Manager.
 
+#![allow(dead_code)]
+
 use fieldcraft_ui_egui::ModelApp;
 use pcbcraft_app::PcbApp;
 use solidcraft_engine::Session as SolidSession;
 use solidcraft_ui_egui::{Services as SolidServices, SolveApp};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use unicraft_shared::{UcrfPackageBuilder, UcrfPackageReader, WorkspaceType};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -176,14 +178,12 @@ impl WindowManager {
         if self.windows.len() > 1 {
             self.windows.remove(id);
             if self.active_window_id == *id {
-                if let Some(first_id) = self.windows.keys().next().cloned() {
-                    self.active_window_id = first_id;
-                }
+                self.active_window_id = self.windows.keys().next().cloned().unwrap_or(WindowId(1));
             }
         }
     }
 
-    pub fn save_entire_project_ucrf(&self, destination_path: &PathBuf) -> Result<(), String> {
+    pub fn save_entire_project_ucrf(&self, destination_path: &Path) -> Result<(), String> {
         let mut builder =
             UcrfPackageBuilder::new("UniCraft Multi-Document Project", "project_main");
 
@@ -235,7 +235,7 @@ impl WindowManager {
         builder.save_to_file(destination_path)
     }
 
-    pub fn open_project_ucrf(&mut self, package_path: &PathBuf) -> Result<(), String> {
+    pub fn open_project_ucrf(&mut self, package_path: &Path) -> Result<(), String> {
         let reader = UcrfPackageReader::open(package_path)?;
 
         self.windows.clear();
@@ -252,7 +252,7 @@ impl WindowManager {
                     DocumentWindow::new_solidcraft(win_id.clone(), &doc_entry.display_name)
                 }
             };
-            window.file_path = Some(package_path.clone());
+            window.file_path = Some(package_path.to_path_buf());
             self.windows.insert(win_id.clone(), window);
         }
 

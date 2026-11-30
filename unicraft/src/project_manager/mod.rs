@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use unicraft_shared::WorkspaceType;
 
+#[allow(dead_code)]
 pub struct EngineeringProject {
     pub name: String,
     pub root_path: PathBuf,
@@ -11,6 +12,7 @@ pub struct EngineeringProject {
     pub fieldcraft_file: Option<PathBuf>,
 }
 
+#[allow(dead_code)]
 impl EngineeringProject {
     pub fn new(name: impl Into<String>, root_path: PathBuf) -> Self {
         Self {

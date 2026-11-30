@@ -406,6 +406,7 @@ fn workspace_menu(app: &mut ModelApp, ui: &mut egui::Ui, anchor: Rect) {
 }
 
 /// One row of a panel's drop-down.
+#[allow(dead_code)]
 struct Row {
     id: &'static str,
     label: &'static str,
