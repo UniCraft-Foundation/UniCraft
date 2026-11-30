@@ -184,6 +184,7 @@ pub struct UcrfPackageReader {
     pub manifest: ProjectManifest,
     pub relationships: RelationshipManifest,
     document_data: HashMap<String, Vec<u8>>,
+    #[allow(dead_code)]
     asset_data: HashMap<String, Vec<u8>>,
 }
 
@@ -281,6 +282,7 @@ mod tests {
             false,
         );
         builder.add_link(&sc_doc_id, &fc_doc_id, "solidcraft_to_fieldcraft_geometry");
+        builder.add_asset("logo.png", b"IMAGE_BYTES".to_vec());
 
         builder.save_to_file(&ucrf_file).unwrap();
         assert!(ucrf_file.exists());
@@ -298,6 +300,9 @@ mod tests {
             .unwrap();
         let content = reader.get_document_content(sc_doc).unwrap();
         assert_eq!(content, b"STEP_GEOMETRY_DATA");
+
+        let asset = reader.get_asset_bytes("logo.png").unwrap();
+        assert_eq!(asset, b"IMAGE_BYTES");
 
         let _ = std::fs::remove_file(&ucrf_file);
     }
