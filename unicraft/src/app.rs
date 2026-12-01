@@ -74,7 +74,8 @@ impl UniCraftApp {
         let solidcraft = if config.solidcraft_enabled
             && config
                 .load_on_startup
-                .get("SolidCraft")
+                .get("MCAD")
+                .or_else(|| config.load_on_startup.get("SolidCraft"))
                 .copied()
                 .unwrap_or(true)
         {
@@ -86,7 +87,8 @@ impl UniCraftApp {
         let pcbcraft = if config.pcbcraft_enabled
             && config
                 .load_on_startup
-                .get("PCBCraft")
+                .get("ECAD")
+                .or_else(|| config.load_on_startup.get("PCBCraft"))
                 .copied()
                 .unwrap_or(true)
         {
@@ -98,7 +100,8 @@ impl UniCraftApp {
         let fieldcraft = if config.fieldcraft_enabled
             && config
                 .load_on_startup
-                .get("FieldCraft")
+                .get("SIM")
+                .or_else(|| config.load_on_startup.get("FieldCraft"))
                 .copied()
                 .unwrap_or(true)
         {
@@ -127,29 +130,30 @@ impl UniCraftApp {
 
     pub fn ensure_workspace_initialized(&mut self, _ctx: &Context, ws: WorkspaceType) {
         match ws {
-            WorkspaceType::SolidCraft => {
+            WorkspaceType::MCAD => {
                 if self.solidcraft.is_none() {
                     self.solidcraft = Some(create_solidcraft_app(None));
                 }
             }
-            WorkspaceType::PcbCraft => {}
-            WorkspaceType::FieldCraft => {
+            WorkspaceType::ECAD => {}
+            WorkspaceType::SIM => {
                 if self.fieldcraft.is_none() {
                     self.fieldcraft = Some(ModelApp::new(fieldcraft_engine::Session::default()));
                 }
             }
+            _ => {}
         }
         self.lifecycle.mark_ready(ws);
     }
 
-    fn sync_solidcraft_to_fieldcraft(&mut self) {
-        // Step 1: Detect changes in SolidCraft and export STEP geometry + material metadata
+    fn sync_mcad_to_sim(&mut self) {
+        // Step 1: Detect changes in MCAD and export STEP geometry + material metadata
         if let Some(solve) = &mut self.solidcraft {
             let current_rev = solve.session.revision;
             if current_rev > 0 && current_rev != self.solidcraft_last_synced_rev {
                 let sync_dir = std::env::temp_dir().join("unicraft_sync");
                 let _ = std::fs::create_dir_all(&sync_dir);
-                let model_id = format!("sc_{}", solve.session.uid);
+                let model_id = format!("mcad_{}", solve.session.uid);
                 let file_path = sync_dir.join(format!("{}.step", model_id));
 
                 #[cfg(not(target_arch = "wasm32"))]
@@ -165,7 +169,7 @@ impl UniCraftApp {
                 if export_res.is_ok() && (cfg!(target_arch = "wasm32") || file_path.exists()) {
                     self.solidcraft_last_synced_rev = current_rev;
                     let model_name = if solve.session.doc.name.is_empty() {
-                        "SolidCraft Component".to_string()
+                        "MCAD Component".to_string()
                     } else {
                         solve.session.doc.name.clone()
                     };
@@ -188,7 +192,7 @@ impl UniCraftApp {
 
                     let shared = unicraft_shared::SharedModel {
                         id: model_id,
-                        source_module: unicraft_shared::WorkspaceType::SolidCraft,
+                        source_module: unicraft_shared::WorkspaceType::MCAD,
                         project_id: "unicraft_project".into(),
                         model_name,
                         revision: current_rev,
@@ -208,7 +212,7 @@ impl UniCraftApp {
             }
         }
 
-        // Step 2: Detect new/updated SharedModel from SolidCraft and import into FieldCraft
+        // Step 2: Detect new/updated SharedModel from MCAD and import into SIM
         if let Some(model) = &mut self.fieldcraft {
             let pending_sync = if let Ok(mgr) = unicraft_shared::sync_manager().lock() {
                 mgr.active_model().cloned()
@@ -217,7 +221,7 @@ impl UniCraftApp {
             };
 
             if let Some(active) = pending_sync.filter(|a| {
-                a.source_module == unicraft_shared::WorkspaceType::SolidCraft
+                a.source_module == unicraft_shared::WorkspaceType::MCAD
                     && a.revision > self.fieldcraft_last_imported_rev
                     && a.file_path.exists()
             }) {
@@ -290,7 +294,7 @@ impl UniCraftApp {
             }
         }
 
-        // Step 3: Detect modifications in FieldCraft and propagate back to SolidCraft
+        // Step 3: Detect modifications in SIM and propagate back to MCAD
         if let Some(model) = &mut self.fieldcraft {
             let fc_rev = model.session.revision();
             if fc_rev > 0 && fc_rev != self.fieldcraft_last_synced_rev {
@@ -312,8 +316,8 @@ impl UniCraftApp {
                         .as_millis() as u64;
 
                     let shared = unicraft_shared::SharedModel {
-                        id: "fc_sync".into(),
-                        source_module: unicraft_shared::WorkspaceType::FieldCraft,
+                        id: "sim_sync".into(),
+                        source_module: unicraft_shared::WorkspaceType::SIM,
                         project_id: "unicraft_project".into(),
                         model_name: model.model_name().to_string(),
                         revision: fc_rev,
@@ -333,7 +337,7 @@ impl UniCraftApp {
             }
         }
 
-        // Step 4: SolidCraft receives sync from FieldCraft
+        // Step 4: MCAD receives sync from SIM
         if let Some(solve) = &mut self.solidcraft {
             let pending_sync = if let Ok(mgr) = unicraft_shared::sync_manager().lock() {
                 mgr.active_model().cloned()
@@ -342,7 +346,7 @@ impl UniCraftApp {
             };
 
             if let Some(active) = pending_sync.filter(|a| {
-                a.source_module == unicraft_shared::WorkspaceType::FieldCraft
+                a.source_module == unicraft_shared::WorkspaceType::SIM
                     && a.revision > self.solidcraft_last_imported_rev
             }) {
                 for b in &active.bodies {
@@ -389,14 +393,14 @@ impl eframe::App for UniCraftApp {
         // Floating Shared AI Assistant window if open
         self.assistant.ui(&ctx, active_ws);
 
-        // Run SolidCraft -> FieldCraft live model synchronization loop
-        self.sync_solidcraft_to_fieldcraft();
+        // Run MCAD <-> SIM live model synchronization loop
+        self.sync_mcad_to_sim();
 
         let mut pending_switch = None;
 
         // Central Active Workspace Viewport
         match active_ws {
-            WorkspaceType::SolidCraft => {
+            WorkspaceType::MCAD => {
                 if let Some(solve) = &mut self.solidcraft {
                     solve.embed_editor = true;
                     if solve.viewport.gpu.is_none()
@@ -410,9 +414,9 @@ impl eframe::App for UniCraftApp {
                     solve.ui(ui);
                     let doc_name = solve.session.doc.name.as_str();
                     let title = if doc_name.is_empty() || doc_name == "Untitled" {
-                        "UniCraft".to_string()
+                        "MCAD — UniCraft".to_string()
                     } else {
-                        format!("{doc_name} — UniCraft")
+                        format!("{doc_name} — MCAD — UniCraft")
                     };
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                     if let Some(target) = solve.requested_workspace_switch.take() {
@@ -423,7 +427,7 @@ impl eframe::App for UniCraftApp {
                 } else {
                     egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("UniCraft");
+                            ui.label("UniCraft MCAD");
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -437,11 +441,11 @@ impl eframe::App for UniCraftApp {
                         });
                     });
                     ui.centered_and_justified(|ui| {
-                        ui.heading("Initializing SolidCraft MCAD Workspace...");
+                        ui.heading("Initializing MCAD Workspace...");
                     });
                 }
             }
-            WorkspaceType::PcbCraft => {
+            WorkspaceType::ECAD => {
                 if let Some(pcb) = &mut self.pcbcraft {
                     pcb.ui(ui, frame);
                     if let Some(target) = pcb.requested_workspace_switch.take() {
@@ -450,7 +454,7 @@ impl eframe::App for UniCraftApp {
                 } else {
                     egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("UniCraft");
+                            ui.label("UniCraft ECAD");
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -464,19 +468,19 @@ impl eframe::App for UniCraftApp {
                         });
                     });
                     ui.centered_and_justified(|ui| {
-                        ui.heading("PCBCraft ECAD Workspace Ready");
+                        ui.heading("ECAD Workspace Ready");
                     });
                 }
             }
-            WorkspaceType::FieldCraft => {
+            WorkspaceType::SIM => {
                 if let Some(model) = &mut self.fieldcraft {
                     model.logic(&ctx);
                     model.ui(ui);
                     let doc_name = model.model_name();
                     let title = if doc_name.is_empty() || doc_name == "Untitled" {
-                        "UniCraft".to_string()
+                        "SIM — UniCraft".to_string()
                     } else {
-                        format!("{doc_name} — UniCraft")
+                        format!("{doc_name} — SIM — UniCraft")
                     };
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                     if let Some(target) = model.requested_workspace_switch.take() {
@@ -485,7 +489,7 @@ impl eframe::App for UniCraftApp {
                 } else {
                     egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("UniCraft");
+                            ui.label("UniCraft SIM");
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -499,17 +503,49 @@ impl eframe::App for UniCraftApp {
                         });
                     });
                     ui.centered_and_justified(|ui| {
-                        ui.heading("Initializing FieldCraft SIMS Workspace...");
+                        ui.heading("Initializing SIM Workspace...");
                     });
                 }
+            }
+            ws => {
+                egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("UniCraft {}", ws.name()));
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if let Some(target) =
+                                    self.switcher.ui(ui, active_ws, &self.config)
+                                {
+                                    pending_switch = Some(target);
+                                }
+                            },
+                        );
+                    });
+                });
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.heading(ws.full_title());
+                        ui.add_space(8.0);
+                        ui.label(ws.subtitle());
+                        ui.add_space(16.0);
+                        ui.label(
+                            egui::RichText::new("Planned Module — Under Active Development")
+                                .color(egui::Color32::from_rgb(220, 160, 40))
+                                .strong(),
+                        );
+                    });
+                });
             }
         }
 
         if let Some(target_ws) = pending_switch {
-            self.lifecycle.switch_to(target_ws);
-            self.ensure_workspace_initialized(&ctx, target_ws);
-            self.config.active_workspace = target_ws;
-            let _ = self.config.save();
+            if !target_ws.is_planned() {
+                self.lifecycle.switch_to(target_ws);
+                self.ensure_workspace_initialized(&ctx, target_ws);
+                self.config.active_workspace = target_ws;
+                let _ = self.config.save();
+            }
         }
     }
 }
@@ -572,7 +608,7 @@ mod tests {
         let mut solve = create_solidcraft_app(None);
         assert!(!solve.home.open);
 
-        // Simulating user clicking Home button in SolidCraft
+        // Simulating user clicking Home button in MCAD
         solve.home.open = true;
         assert!(
             solve.home.open,
@@ -613,10 +649,10 @@ mod tests {
 
         let mut fieldcraft = ModelApp::new(fieldcraft_engine::Session::default());
 
-        // Direction 1: Sync material from SolidCraft to FieldCraft
+        // Direction 1: Sync material from MCAD to SIM
         let shared_sc = unicraft_shared::SharedModel {
-            id: "sc_sync".into(),
-            source_module: unicraft_shared::WorkspaceType::SolidCraft,
+            id: "mcad_sync".into(),
+            source_module: unicraft_shared::WorkspaceType::MCAD,
             project_id: "unicraft_project".into(),
             model_name: "TestComponent".into(),
             revision: 1,
@@ -640,7 +676,7 @@ mod tests {
 
         if let Ok(mgr) = unicraft_shared::sync_manager().lock()
             && let Some(active) = mgr.active_model()
-            && active.source_module == unicraft_shared::WorkspaceType::SolidCraft
+            && active.source_module == unicraft_shared::WorkspaceType::MCAD
         {
             for b in &active.bodies {
                 if let Some(mat_name) = &b.material {
@@ -697,7 +733,7 @@ mod tests {
             "Steel"
         );
 
-        // Direction 2: FieldCraft updates material and syncs back to SolidCraft
+        // Direction 2: SIM updates material and syncs back to MCAD
         fieldcraft
             .session
             .execute(
@@ -723,8 +759,8 @@ mod tests {
             .unwrap();
 
         let shared_fc = unicraft_shared::SharedModel {
-            id: "fc_sync".into(),
-            source_module: unicraft_shared::WorkspaceType::FieldCraft,
+            id: "sim_sync".into(),
+            source_module: unicraft_shared::WorkspaceType::SIM,
             project_id: "unicraft_project".into(),
             model_name: "TestComponent".into(),
             revision: fieldcraft.session.revision(),
@@ -746,10 +782,10 @@ mod tests {
             mgr.publish(shared_fc);
         }
 
-        // Apply sync back to SolidCraft
+        // Apply sync back to MCAD
         if let Ok(mgr) = unicraft_shared::sync_manager().lock()
             && let Some(active) = mgr.active_model()
-            && active.source_module == unicraft_shared::WorkspaceType::FieldCraft
+            && active.source_module == unicraft_shared::WorkspaceType::SIM
         {
             for b in &active.bodies {
                 if let Some(mat) = &b.material {

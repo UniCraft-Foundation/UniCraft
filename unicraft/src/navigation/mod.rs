@@ -34,16 +34,19 @@ impl TopRightSwitcher {
 
             for &ws in &ordered_workspaces {
                 let is_active = ws == active_ws;
+                let is_planned = ws.is_planned();
 
                 let item_size = if is_active {
                     Vec2::new(115.0, 28.0)
+                } else if is_planned {
+                    Vec2::new(72.0, 28.0)
                 } else {
                     Vec2::new(32.0, 28.0)
                 };
 
                 let (rect, response) = ui.allocate_exact_size(item_size, Sense::click());
 
-                if response.clicked() && !is_active {
+                if response.clicked() && !is_active && !is_planned {
                     new_selection = Some(ws);
                 }
 
@@ -53,6 +56,12 @@ impl TopRightSwitcher {
 
                 let bg_color = if is_active {
                     Color32::from_rgb(34, 44, 62)
+                } else if is_planned {
+                    if response.hovered() {
+                        Color32::from_rgb(30, 36, 48)
+                    } else {
+                        Color32::from_rgb(20, 24, 34)
+                    }
                 } else if response.hovered() {
                     Color32::from_rgb(40, 48, 65)
                 } else {
@@ -61,6 +70,8 @@ impl TopRightSwitcher {
 
                 let border_stroke = if is_active {
                     Stroke::new(1.2, Color32::from_rgb(0, 162, 232))
+                } else if is_planned {
+                    Stroke::new(1.0, Color32::from_rgb(60, 70, 90))
                 } else {
                     Stroke::new(1.0, Color32::from_rgb(50, 58, 76))
                 };
@@ -93,6 +104,31 @@ impl TopRightSwitcher {
                             );
                         },
                     );
+                } else if is_planned {
+                    let icon_box = Rect::from_min_size(
+                        Pos2::new(rect.min.x + 4.0, rect.min.y + 4.0),
+                        Vec2::splat(20.0),
+                    );
+                    draw_workspace_icon(ui, ws, icon_box, false);
+
+                    let text_size = Vec2::new(rect.width() - 28.0, rect.height());
+                    ui.allocate_ui_with_layout(
+                        text_size,
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new(ws.name())
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(140, 150, 165)),
+                            );
+                        },
+                    );
+
+                    response.on_hover_text(format!(
+                        "{}\n{}\nStatus: Planned",
+                        ws.full_title(),
+                        ws.subtitle()
+                    ));
                 } else {
                     let icon_box = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
                     draw_workspace_icon(ui, ws, icon_box, false);

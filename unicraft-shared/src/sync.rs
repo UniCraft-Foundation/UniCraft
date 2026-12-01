@@ -1,4 +1,4 @@
-//! Shared live synchronization engine between UniCraft modules (SolidCraft <-> FieldCraft).
+//! Shared live synchronization engine between UniCraft modules (MCAD <-> SIM).
 
 use crate::WorkspaceType;
 use serde::{Deserialize, Serialize};
@@ -120,7 +120,7 @@ mod tests {
         let mut mgr = SyncManager::new();
         let model = SharedModel {
             id: "model_1".into(),
-            source_module: WorkspaceType::SolidCraft,
+            source_module: WorkspaceType::MCAD,
             project_id: "proj_1".into(),
             model_name: "Bracket".into(),
             revision: 1,

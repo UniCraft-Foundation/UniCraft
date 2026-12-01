@@ -45,7 +45,7 @@ impl DocumentWindow {
                     doc_name
                 }
             ),
-            workspace: WorkspaceType::SolidCraft,
+            workspace: WorkspaceType::MCAD,
             document_name: if doc_name.is_empty() {
                 "Untitled".to_string()
             } else {
@@ -72,7 +72,7 @@ impl DocumentWindow {
                     doc_name
                 }
             ),
-            workspace: WorkspaceType::FieldCraft,
+            workspace: WorkspaceType::SIM,
             document_name: if doc_name.is_empty() {
                 "Untitled".to_string()
             } else {
@@ -99,7 +99,7 @@ impl DocumentWindow {
                     doc_name
                 }
             ),
-            workspace: WorkspaceType::PcbCraft,
+            workspace: WorkspaceType::ECAD,
             document_name: if doc_name.is_empty() {
                 "Untitled".to_string()
             } else {
@@ -152,15 +152,16 @@ impl WindowManager {
         self.next_id += 1;
 
         let window = match workspace {
-            WorkspaceType::SolidCraft => DocumentWindow::new_solidcraft(id.clone(), doc_name),
-            WorkspaceType::FieldCraft => DocumentWindow::new_fieldcraft(id.clone(), doc_name),
-            WorkspaceType::PcbCraft => {
+            WorkspaceType::MCAD => DocumentWindow::new_solidcraft(id.clone(), doc_name),
+            WorkspaceType::SIM => DocumentWindow::new_fieldcraft(id.clone(), doc_name),
+            WorkspaceType::ECAD => {
                 if let Some(cc) = cc {
                     DocumentWindow::new_pcbcraft(id.clone(), cc, doc_name)
                 } else {
                     DocumentWindow::new_solidcraft(id.clone(), doc_name)
                 }
             }
+            _ => DocumentWindow::new_solidcraft(id.clone(), doc_name),
         };
 
         self.windows.insert(id.clone(), window);
@@ -190,12 +191,12 @@ impl WindowManager {
         for (id, win) in &self.windows {
             let doc_id = format!("doc_{}", id.0);
             match win.workspace {
-                WorkspaceType::SolidCraft => {
+                WorkspaceType::MCAD => {
                     if let Some(solve) = &win.solidcraft {
                         let bytes = serde_json::to_vec(&solve.session.doc).unwrap_or_default();
                         builder.add_document(
                             &doc_id,
-                            WorkspaceType::SolidCraft,
+                            WorkspaceType::MCAD,
                             &win.document_name,
                             "solidcraft",
                             bytes,
@@ -203,7 +204,7 @@ impl WindowManager {
                         );
                     }
                 }
-                WorkspaceType::FieldCraft => {
+                WorkspaceType::SIM => {
                     if let Some(model) = &win.fieldcraft {
                         let bytes = serde_json::to_vec(&serde_json::json!({
                             "model_name": model.model_name(),
@@ -211,7 +212,7 @@ impl WindowManager {
                         .unwrap_or_default();
                         builder.add_document(
                             &doc_id,
-                            WorkspaceType::FieldCraft,
+                            WorkspaceType::SIM,
                             &win.document_name,
                             "fieldcraft",
                             bytes,
@@ -219,16 +220,17 @@ impl WindowManager {
                         );
                     }
                 }
-                WorkspaceType::PcbCraft => {
+                WorkspaceType::ECAD => {
                     builder.add_document(
                         &doc_id,
-                        WorkspaceType::PcbCraft,
+                        WorkspaceType::ECAD,
                         &win.document_name,
                         "pcbcraft",
                         b"PCBCRAFT_DATA".to_vec(),
                         false,
                     );
                 }
+                _ => {}
             }
         }
 
@@ -242,15 +244,16 @@ impl WindowManager {
         for (i, doc_entry) in reader.manifest.documents.iter().enumerate() {
             let win_id = WindowId(i as u64 + 1);
             let mut window = match doc_entry.module {
-                WorkspaceType::SolidCraft => {
+                WorkspaceType::MCAD => {
                     DocumentWindow::new_solidcraft(win_id.clone(), &doc_entry.display_name)
                 }
-                WorkspaceType::FieldCraft => {
+                WorkspaceType::SIM => {
                     DocumentWindow::new_fieldcraft(win_id.clone(), &doc_entry.display_name)
                 }
-                WorkspaceType::PcbCraft => {
+                WorkspaceType::ECAD => {
                     DocumentWindow::new_solidcraft(win_id.clone(), &doc_entry.display_name)
                 }
+                _ => DocumentWindow::new_solidcraft(win_id.clone(), &doc_entry.display_name),
             };
             window.file_path = Some(package_path.to_path_buf());
             self.windows.insert(win_id.clone(), window);

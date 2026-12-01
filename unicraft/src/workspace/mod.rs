@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-//! Workspace lifecycle manager for SolidCraft, PCBCraft, and FieldCraft.
+//! Workspace lifecycle manager for MCAD, ECAD, SIM, and planned modules (CAM, Data, TREE).
 
 use std::collections::HashMap;
 use unicraft_shared::{UniCraftConfig, WorkspaceType};
@@ -12,6 +12,7 @@ pub enum WorkspaceState {
     Ready,
     Active,
     Inactive,
+    Planned,
     Error,
 }
 
@@ -32,8 +33,16 @@ impl WorkspaceLifecycleManager {
     pub fn new(config: &UniCraftConfig) -> Self {
         let mut states = HashMap::new();
 
+        let initial_ws = if config.active_workspace.is_planned() {
+            WorkspaceType::MCAD
+        } else {
+            config.active_workspace
+        };
+
         for &ws in &WorkspaceType::ALL {
-            let state = if ws == config.active_workspace {
+            let state = if ws.is_planned() {
+                WorkspaceState::Planned
+            } else if ws == initial_ws {
                 WorkspaceState::Active
             } else if config
                 .load_on_startup
@@ -50,7 +59,7 @@ impl WorkspaceLifecycleManager {
 
         Self {
             states,
-            active_workspace: config.active_workspace,
+            active_workspace: initial_ws,
         }
     }
 
@@ -66,7 +75,7 @@ impl WorkspaceLifecycleManager {
     }
 
     pub fn switch_to(&mut self, target: WorkspaceType) -> bool {
-        if self.active_workspace == target {
+        if target.is_planned() || self.active_workspace == target {
             return false;
         }
 
@@ -86,6 +95,9 @@ impl WorkspaceLifecycleManager {
     }
 
     pub fn mark_ready(&mut self, ws: WorkspaceType) {
+        if ws.is_planned() {
+            return;
+        }
         if self.active_workspace == ws {
             self.states.insert(ws, WorkspaceState::Active);
         } else {

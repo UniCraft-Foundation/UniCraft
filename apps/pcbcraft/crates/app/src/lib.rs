@@ -225,10 +225,11 @@ fn utilities(ui: &mut Ui, width: f32, assistant: Option<(bool, bool)>) -> Utilit
     #[cfg(target_arch = "wasm32")]
     let _ = assistant;
 
-    // Module Switcher in PCBCraft app bar
+    // Module Switcher in ECAD app bar
     ui.add_space(Tokens::get().space_8);
     for &ws in &unicraft_shared::WorkspaceType::ALL {
-        let is_active = ws == unicraft_shared::WorkspaceType::PcbCraft;
+        let is_active = ws == unicraft_shared::WorkspaceType::ECAD;
+        let is_planned = ws.is_planned();
         let show_text = width >= 600.0 || is_active;
         let icon_size = 18.0;
         let font = egui::FontId::proportional(12.0);
@@ -236,7 +237,7 @@ fn utilities(ui: &mut Ui, width: f32, assistant: Option<(bool, bool)>) -> Utilit
         let btn_w = if show_text { icon_size + 18.0 + text_w } else { 28.0 };
         let (rect, response) = ui.allocate_exact_size(egui::vec2(btn_w, 26.0), egui::Sense::click());
 
-        if response.clicked() && !is_active {
+        if response.clicked() && !is_active && !is_planned {
             picked.requested_workspace_switch = Some(ws);
         }
 

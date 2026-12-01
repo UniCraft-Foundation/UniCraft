@@ -13,9 +13,9 @@ pub enum SettingsTab {
     Navigation,
     AiAssistant,
     ProjectsFiles,
-    SolidCraftSettings,
-    PcbCraftSettings,
-    FieldCraftSettings,
+    MCADSettings,
+    ECADSettings,
+    SIMSettings,
 }
 
 pub struct SettingsModal {
@@ -90,17 +90,9 @@ impl SettingsModal {
                             );
                             ui.add_space(4.0);
 
-                            self.tab_button(
-                                ui,
-                                SettingsTab::SolidCraftSettings,
-                                "SolidCraft Settings",
-                            );
-                            self.tab_button(ui, SettingsTab::PcbCraftSettings, "PCBCraft Settings");
-                            self.tab_button(
-                                ui,
-                                SettingsTab::FieldCraftSettings,
-                                "FieldCraft Settings",
-                            );
+                            self.tab_button(ui, SettingsTab::MCADSettings, "MCAD Settings");
+                            self.tab_button(ui, SettingsTab::ECADSettings, "ECAD Settings");
+                            self.tab_button(ui, SettingsTab::SIMSettings, "SIM Settings");
                         },
                     );
 
@@ -136,14 +128,14 @@ impl SettingsModal {
                                 SettingsTab::ProjectsFiles => {
                                     changed |= self.ui_projects(ui, config);
                                 }
-                                SettingsTab::SolidCraftSettings => {
-                                    self.ui_app_native(ui, WorkspaceType::SolidCraft);
+                                SettingsTab::MCADSettings => {
+                                    self.ui_app_native(ui, WorkspaceType::MCAD);
                                 }
-                                SettingsTab::PcbCraftSettings => {
-                                    self.ui_app_native(ui, WorkspaceType::PcbCraft);
+                                SettingsTab::ECADSettings => {
+                                    self.ui_app_native(ui, WorkspaceType::ECAD);
                                 }
-                                SettingsTab::FieldCraftSettings => {
-                                    self.ui_app_native(ui, WorkspaceType::FieldCraft);
+                                SettingsTab::SIMSettings => {
+                                    self.ui_app_native(ui, WorkspaceType::SIM);
                                 }
                             });
                         },
@@ -198,19 +190,19 @@ impl SettingsModal {
             ui.add_space(4.0);
 
             if ui
-                .checkbox(&mut config.solidcraft_enabled, "Enable SolidCraft (MCAD)")
+                .checkbox(&mut config.solidcraft_enabled, "Enable MCAD Workspace")
                 .changed()
             {
                 changed = true;
             }
             if ui
-                .checkbox(&mut config.pcbcraft_enabled, "Enable PCBCraft (ECAD)")
+                .checkbox(&mut config.pcbcraft_enabled, "Enable ECAD Workspace")
                 .changed()
             {
                 changed = true;
             }
             if ui
-                .checkbox(&mut config.fieldcraft_enabled, "Enable FieldCraft (SIMS)")
+                .checkbox(&mut config.fieldcraft_enabled, "Enable SIM Workspace")
                 .changed()
             {
                 changed = true;

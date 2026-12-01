@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Icon cube with updated left-face version control graph and direction">
+<title>Version Control Cube Icon</title>
+<defs>
+  <clipPath id="faceLeft"><path d="M-83.6 44.8A6 6 0 0 0 -80.6 50L-12 89.61A6 6 0 0 0 -3 84.41L-3 5.2A6 6 0 0 0 -6 0L-74.6 -39.61A6 6 0 0 0 -83.6 -34.41Z" /></clipPath>
+  <clipPath id="faceRight"><path d="M83.6 44.8A6 6 0 0 1 80.6 50L12 89.61A6 6 0 0 1 3 84.41L3 5.2A6 6 0 0 1 6 0L74.6 -39.61A6 6 0 0 1 83.6 -34.41Z" /></clipPath>
+  <clipPath id="faceTop"><path d="M-3 -94.8A6 6 0 0 1 3 -94.8L71.6 -55.2A6 6 0 0 1 71.6 -44.8L3 -5.2A6 6 0 0 1 -3 -5.2L-71.6 -44.8A6 6 0 0 1 -71.6 -55.2Z" /></clipPath>
+</defs>
+
+<g transform="translate(128 128) scale(0.98)">
+
+
+  <path d="M-83.6 44.8A6 6 0 0 0 -80.6 50L-12 89.61A6 6 0 0 0 -3 84.41L-3 5.2A6 6 0 0 0 -6 0L-74.6 -39.61A6 6 0 0 0 -83.6 -34.41Z" fill="#238636" />
+  <g clip-path="url(#faceLeft)">
+    <g transform="matrix(80.6 46.53 0 93.04 -83.6 -44.8)">
+
+      <g fill="none" stroke="#052A14" stroke-width="0.024" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0.34 0.82 V0.18" />
+
+        <path d="M0.34 0.68 C0.34 0.60 0.66 0.62 0.66 0.54 V0.46 C0.66 0.38 0.34 0.40 0.34 0.34" />
+      </g>
+
+      <g fill="none" stroke="#052A14" stroke-width="0.020" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0.318 0.54 L0.34 0.514 L0.362 0.54" />
+      </g>
+
+      <g fill="#238636" stroke="#052A14" stroke-width="0.022">
+        <circle cx="0.34" cy="0.78" r="0.036" />
+        <circle cx="0.34" cy="0.22" r="0.036" />
+        <circle cx="0.66" cy="0.50" r="0.036" />
+      </g>
+
+      <circle cx="0.34" cy="0.34" r="0.040" fill="#052A14" />
+    </g>
+  </g>
+
+
+  <path d="M83.6 44.8A6 6 0 0 1 80.6 50L12 89.61A6 6 0 0 1 3 84.41L3 5.2A6 6 0 0 1 6 0L74.6 -39.61A6 6 0 0 1 83.6 -34.41Z" fill="#1A6628" />
+  <g clip-path="url(#faceRight)">
+    <g transform="matrix(80.6 -46.53 0 93.04 3 1.73)">
+      <g fill="none" stroke="#052A14" stroke-width="0.024" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0.16 0.36 H0.84" />
+        <path d="M0.26 0.36 C0.34 0.36 0.32 0.64 0.40 0.64 H0.60 C0.68 0.64 0.66 0.36 0.74 0.36" />
+      </g>
+      <g fill="none" stroke="#052A14" stroke-width="0.020" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0.485 0.338 L0.51 0.36 L0.485 0.382" />
+      </g>
+      <g fill="#1A6628" stroke="#052A14" stroke-width="0.022">
+        <circle cx="0.20" cy="0.36" r="0.036" />
+        <circle cx="0.50" cy="0.64" r="0.036" />
+      </g>
+      <circle cx="0.74" cy="0.36" r="0.040" fill="#052A14" />
+    </g>
+  </g>
+
+
+  <path d="M-3 -94.8A6 6 0 0 1 3 -94.8L71.6 -55.2A6 6 0 0 1 71.6 -44.8L3 -5.2A6 6 0 0 1 -3 -5.2L-71.6 -44.8A6 6 0 0 1 -71.6 -55.2Z" fill="#2EA043" />
+  <g clip-path="url(#faceTop)">
+    <g transform="matrix(80.6 46.53 -80.6 46.53 0 -96.53)">
+      <g fill="none" stroke="#052A14" stroke-width="0.024" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0.50 0.16 V0.84" />
+        <path d="M0.50 0.28 C0.50 0.36 0.28 0.34 0.28 0.42 V0.52 C0.28 0.60 0.50 0.58 0.50 0.66" />
+        <path d="M0.50 0.32 C0.50 0.40 0.72 0.38 0.72 0.46 V0.54 C0.72 0.62 0.50 0.60 0.50 0.70" />
+      </g>
+      <g fill="none" stroke="#052A14" stroke-width="0.020" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0.478 0.44 L0.50 0.466 L0.522 0.44" />
+      </g>
+      <g fill="#2EA043" stroke="#052A14" stroke-width="0.022">
+        <circle cx="0.50" cy="0.20" r="0.036" />
+        <circle cx="0.28" cy="0.48" r="0.034" />
+        <circle cx="0.72" cy="0.50" r="0.034" />
+        <circle cx="0.50" cy="0.80" r="0.036" />
+      </g>
+      <circle cx="0.50" cy="0.70" r="0.040" fill="#052A14" />
+    </g>
+  </g>
+
+</g>
+</svg>

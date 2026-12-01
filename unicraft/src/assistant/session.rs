@@ -30,8 +30,8 @@ impl SharedAssistantSession {
     pub fn new() -> Self {
         let welcome_msg = ChatMessage {
             role: MessageRole::System,
-            content: "Welcome to UniCraft Shared AI Assistant. I maintain context across SolidCraft (MCAD), PCBCraft (ECAD), and FieldCraft (SIMS). Ask me any cross-engineering design or simulation question!".to_string(),
-            workspace_context: WorkspaceType::SolidCraft,
+            content: "Welcome to UniCraft Shared AI Assistant. I maintain context across MCAD, ECAD, and SIM. Ask me any cross-engineering design or simulation question!".to_string(),
+            workspace_context: WorkspaceType::MCAD,
             timestamp_secs: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         };
 

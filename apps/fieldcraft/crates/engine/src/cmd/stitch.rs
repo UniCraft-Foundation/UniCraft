@@ -133,7 +133,7 @@ mod tests {
             .collect();
         let model = format!(
             r#"<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:ft="{}"><resources><object id="1" name="Cube" ft:faces="6"><mesh><vertices>{vertices}</vertices><triangles>{triangles}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>"#,
-            fieldcraft_geometry::tagged_mesh::FACE_TAGS_NS
+            std::str::from_utf8(fieldcraft_geometry::tagged_mesh::FACE_TAGS_NS).unwrap()
         );
         let path = dir.join("cube.3mf");
         std::fs::write(&path, super::super::geometry::tests::package(&model)).unwrap();

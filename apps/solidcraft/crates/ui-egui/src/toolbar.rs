@@ -294,7 +294,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                     },
                     icon_only: app.header.report == ReportButton::Icon,
                 },
-                pills: unicraft_shared::module_switcher_pills(unicraft_shared::WorkspaceType::SolidCraft),
+                pills: unicraft_shared::module_switcher_pills(unicraft_shared::WorkspaceType::MCAD),
                 search: search_in_header(app) && design_shown(app),
                 search_shortcut: palette_shortcut.as_deref(),
                 assistant: crate::agent_chat::app_bar_button_shown(app),
@@ -323,9 +323,9 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             for action in &out.actions {
                 if let app_bar::BarAction::Pill { id } = action {
                     match id.strip_prefix("ws:") {
-                        Some("SolidCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::SolidCraft),
-                        Some("PCBCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::PcbCraft),
-                        Some("FieldCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::FieldCraft),
+                        Some("MCAD") | Some("SolidCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::MCAD),
+                        Some("ECAD") | Some("PCBCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::ECAD),
+                        Some("SIM") | Some("FieldCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::SIM),
                         _ => {}
                     }
                 }

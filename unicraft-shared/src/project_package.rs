@@ -39,7 +39,7 @@ pub struct DocumentEntry {
 pub struct DocumentLink {
     pub source_doc_id: String,
     pub target_doc_id: String,
-    pub link_type: String, // e.g. "solidcraft_to_fieldcraft_geometry"
+    pub link_type: String, // e.g. "mcad_to_sim_geometry"
     pub metadata: HashMap<String, String>,
 }
 
@@ -88,9 +88,12 @@ impl UcrfPackageBuilder {
         is_primary: bool,
     ) -> String {
         let module_dir = match module {
-            WorkspaceType::SolidCraft => "solidcraft",
-            WorkspaceType::PcbCraft => "pcbcraft",
-            WorkspaceType::FieldCraft => "fieldcraft",
+            WorkspaceType::MCAD => "mcad",
+            WorkspaceType::ECAD => "ecad",
+            WorkspaceType::SIM => "sim",
+            WorkspaceType::CAM => "cam",
+            WorkspaceType::Data => "data",
+            WorkspaceType::TREE => "tree",
         };
 
         let internal_path = format!("documents/{}/{}.{}", module_dir, doc_id, file_ext);
@@ -267,7 +270,7 @@ mod tests {
         let mut builder = UcrfPackageBuilder::new("Aircraft Project", "proj_123");
         let sc_doc_id = builder.add_document(
             "aircraft_A",
-            WorkspaceType::SolidCraft,
+            WorkspaceType::MCAD,
             "Aircraft A Wing",
             "step",
             b"STEP_GEOMETRY_DATA".to_vec(),
@@ -275,13 +278,13 @@ mod tests {
         );
         let fc_doc_id = builder.add_document(
             "aircraft_A_flow",
-            WorkspaceType::FieldCraft,
+            WorkspaceType::SIM,
             "Aircraft A Flow",
             "fieldcraft",
             b"SIMULATION_DATA".to_vec(),
             false,
         );
-        builder.add_link(&sc_doc_id, &fc_doc_id, "solidcraft_to_fieldcraft_geometry");
+        builder.add_link(&sc_doc_id, &fc_doc_id, "mcad_to_sim_geometry");
         builder.add_asset("logo.png", b"IMAGE_BYTES".to_vec());
 
         builder.save_to_file(&ucrf_file).unwrap();
@@ -296,7 +299,7 @@ mod tests {
             .manifest
             .documents
             .iter()
-            .find(|d| d.module == WorkspaceType::SolidCraft)
+            .find(|d| d.module == WorkspaceType::MCAD)
             .unwrap();
         let content = reader.get_document_content(sc_doc).unwrap();
         assert_eq!(content, b"STEP_GEOMETRY_DATA");

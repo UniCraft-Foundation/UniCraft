@@ -6,40 +6,65 @@ use std::path::PathBuf;
 /// Application workspace identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkspaceType {
-    SolidCraft,
-    PcbCraft,
-    FieldCraft,
+    #[serde(alias = "SolidCraft")]
+    MCAD,
+    #[serde(alias = "PcbCraft", alias = "PCBCraft")]
+    ECAD,
+    #[serde(alias = "FieldCraft")]
+    SIM,
+    CAM,
+    Data,
+    TREE,
 }
 
 impl WorkspaceType {
-    pub const ALL: [WorkspaceType; 3] = [
-        WorkspaceType::SolidCraft,
-        WorkspaceType::PcbCraft,
-        WorkspaceType::FieldCraft,
+    pub const ALL: [WorkspaceType; 6] = [
+        WorkspaceType::MCAD,
+        WorkspaceType::ECAD,
+        WorkspaceType::SIM,
+        WorkspaceType::CAM,
+        WorkspaceType::Data,
+        WorkspaceType::TREE,
     ];
 
     pub fn name(&self) -> &'static str {
         match self {
-            WorkspaceType::SolidCraft => "SolidCraft",
-            WorkspaceType::PcbCraft => "PCBCraft",
-            WorkspaceType::FieldCraft => "FieldCraft",
+            WorkspaceType::MCAD => "MCAD",
+            WorkspaceType::ECAD => "ECAD",
+            WorkspaceType::SIM => "SIM",
+            WorkspaceType::CAM => "CAM",
+            WorkspaceType::Data => "Data",
+            WorkspaceType::TREE => "TREE",
         }
     }
 
     pub fn full_title(&self) -> &'static str {
         match self {
-            WorkspaceType::SolidCraft => "MCAD — SolidCraft",
-            WorkspaceType::PcbCraft => "ECAD — PCBCraft",
-            WorkspaceType::FieldCraft => "SIMS — FieldCraft",
+            WorkspaceType::MCAD => "MCAD — Mechanical Computer-Aided Design",
+            WorkspaceType::ECAD => "ECAD — Electronic Computer-Aided Design",
+            WorkspaceType::SIM => "SIM — Engineering Simulation",
+            WorkspaceType::CAM => "CAM — Computer-Aided Manufacturing",
+            WorkspaceType::Data => "Data — Scientific Visualization",
+            WorkspaceType::TREE => "TREE — Version Control",
         }
     }
 
     pub fn subtitle(&self) -> &'static str {
         match self {
-            WorkspaceType::SolidCraft => "3D Solid & Parametric Mechanical CAD",
-            WorkspaceType::PcbCraft => "Schematics & Multi-layer PCB Layout",
-            WorkspaceType::FieldCraft => "FEA, FEM & Multiphysics Simulation",
+            WorkspaceType::MCAD => "3D Solid & Parametric Mechanical CAD",
+            WorkspaceType::ECAD => "Schematics & Multi-layer PCB Layout",
+            WorkspaceType::SIM => "FEA, FEM & Multiphysics Simulation",
+            WorkspaceType::CAM => "Computer-Aided Manufacturing. CNC machining, toolpath generation, process planning, machining simulation, and G-code generation.",
+            WorkspaceType::Data => "Data analysis and 2D/3D scientific visualization. Engineering data exploration, 2D/3D visualization, and post-processing.",
+            WorkspaceType::TREE => "Version Control. Integrated project and engineering-document version control, revision tracking, comparison, branching, and merging.",
         }
+    }
+
+    pub fn is_planned(&self) -> bool {
+        matches!(
+            self,
+            WorkspaceType::CAM | WorkspaceType::Data | WorkspaceType::TREE
+        )
     }
 }
 

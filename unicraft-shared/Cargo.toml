@@ -12,6 +12,6 @@ thiserror = "2"
 egui = "=0.37.0"
 web-time = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+resvg = { workspace = true }
+tiny-skia = { workspace = true }
 solidcraft-ui-kit = { path = "../apps/solidcraft/crates/ui-kit" }
-
-

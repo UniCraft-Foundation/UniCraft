@@ -895,7 +895,7 @@ pub(crate) mod tests {
 <object id="1" name="Tet" ft:faces="2"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/><vertex x="0" y="0" z="1"/></vertices>
 <triangles><triangle v1="0" v2="2" v3="1" ft:face="0"/><triangle v1="0" v2="1" v3="3" ft:face="1"/><triangle v1="1" v2="2" v3="3" ft:face="1"/><triangle v1="0" v2="3" v3="2" ft:face="1"/></triangles></mesh></object>
 </resources><build><item objectid="1"/></build></model>"#,
-            tagged_mesh::FACE_TAGS_NS
+            std::str::from_utf8(tagged_mesh::FACE_TAGS_NS).unwrap()
         );
         let good = dir.join("tet.3mf");
         std::fs::write(&good, package(&model)).unwrap();

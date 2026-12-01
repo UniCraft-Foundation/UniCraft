@@ -29,7 +29,7 @@ pub enum UiDensity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MousePreset {
-    SolidCraft,
+    MCAD,
     KiCad,
     Blender,
     SolidWorks,
@@ -122,7 +122,7 @@ pub struct NavigationConfig {
 impl Default for NavigationConfig {
     fn default() -> Self {
         Self {
-            mouse_preset: MousePreset::SolidCraft,
+            mouse_preset: MousePreset::MCAD,
             invert_zoom: false,
             rotate_sensitivity: 1.0,
             pan_sensitivity: 1.0,
@@ -196,14 +196,17 @@ pub struct UniCraftConfig {
 impl Default for UniCraftConfig {
     fn default() -> Self {
         let mut load_on_startup = HashMap::new();
+        load_on_startup.insert("MCAD".to_string(), true);
+        load_on_startup.insert("ECAD".to_string(), true);
+        load_on_startup.insert("SIM".to_string(), true);
         load_on_startup.insert("SolidCraft".to_string(), true);
         load_on_startup.insert("PCBCraft".to_string(), true);
         load_on_startup.insert("FieldCraft".to_string(), true);
 
         Self {
             first_launch: true,
-            default_workspace: WorkspaceType::SolidCraft,
-            active_workspace: WorkspaceType::SolidCraft,
+            default_workspace: WorkspaceType::MCAD,
+            active_workspace: WorkspaceType::MCAD,
 
             solidcraft_enabled: true,
             pcbcraft_enabled: true,
@@ -254,9 +257,10 @@ impl UniCraftConfig {
 
     pub fn is_workspace_enabled(&self, workspace: WorkspaceType) -> bool {
         match workspace {
-            WorkspaceType::SolidCraft => self.solidcraft_enabled,
-            WorkspaceType::PcbCraft => self.pcbcraft_enabled,
-            WorkspaceType::FieldCraft => self.fieldcraft_enabled,
+            WorkspaceType::MCAD => self.solidcraft_enabled,
+            WorkspaceType::ECAD => self.pcbcraft_enabled,
+            WorkspaceType::SIM => self.fieldcraft_enabled,
+            WorkspaceType::CAM | WorkspaceType::Data | WorkspaceType::TREE => true,
         }
     }
 }

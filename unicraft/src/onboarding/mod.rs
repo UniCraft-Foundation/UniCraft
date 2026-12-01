@@ -10,9 +10,15 @@ pub struct OnboardingModal {
 
 impl OnboardingModal {
     pub fn new(config: &UniCraftConfig) -> Self {
+        let initial = if config.default_workspace.is_planned() {
+            WorkspaceType::MCAD
+        } else {
+            config.default_workspace
+        };
+
         Self {
             open: config.first_launch,
-            selected: config.default_workspace,
+            selected: initial,
         }
     }
 
@@ -27,7 +33,7 @@ impl OnboardingModal {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([680.0, 440.0])
+            .fixed_size([880.0, 480.0])
             .show(ctx, |ui| {
                 ui.add_space(8.0);
                 ui.vertical_centered(|ui| {
@@ -45,23 +51,26 @@ impl OnboardingModal {
                     );
                 });
 
-                ui.add_space(20.0);
+                ui.add_space(16.0);
 
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 16.0;
+                    ui.spacing_mut().item_spacing.x = 10.0;
 
                     for &ws in &WorkspaceType::ALL {
                         let is_selected = self.selected == ws;
-                        let card_size = Vec2::new(204.0, 240.0);
+                        let is_planned = ws.is_planned();
+                        let card_size = Vec2::new(134.0, 240.0);
 
                         let (rect, response) =
                             ui.allocate_exact_size(card_size, egui::Sense::click());
-                        if response.clicked() {
+                        if response.clicked() && !is_planned {
                             self.selected = ws;
                         }
 
                         let bg_fill = if is_selected {
                             Color32::from_rgb(32, 42, 60)
+                        } else if is_planned {
+                            Color32::from_rgb(18, 22, 30)
                         } else if response.hovered() {
                             Color32::from_rgb(28, 34, 46)
                         } else {
@@ -70,8 +79,10 @@ impl OnboardingModal {
 
                         let stroke = if is_selected {
                             Stroke::new(2.0, Color32::from_rgb(0, 162, 232))
+                        } else if is_planned {
+                            Stroke::new(1.0, Color32::from_rgb(45, 50, 65))
                         } else {
-                            Stroke::new(1.0, Color32::from_rgb(45, 52, 68))
+                            Stroke::new(1.0, Color32::from_rgb(50, 60, 78))
                         };
 
                         ui.painter().rect(
@@ -82,16 +93,16 @@ impl OnboardingModal {
                             StrokeKind::Inside,
                         );
 
-                        let card_rect = rect.shrink(12.0);
+                        let card_rect = rect.shrink(8.0);
                         let icon_box = Rect::from_center_size(
                             Pos2::new(card_rect.center().x, card_rect.min.y + 24.0),
-                            Vec2::splat(48.0),
+                            Vec2::splat(40.0),
                         );
 
                         draw_workspace_icon(ui, ws, icon_box, is_selected);
 
                         let text_rect = Rect::from_min_max(
-                            Pos2::new(card_rect.min.x, card_rect.min.y + 60.0),
+                            Pos2::new(card_rect.min.x, card_rect.min.y + 54.0),
                             card_rect.max,
                         );
 
@@ -101,28 +112,47 @@ impl OnboardingModal {
                             |ui| {
                                 ui.label(
                                     egui::RichText::new(ws.name())
-                                        .size(17.0)
+                                        .size(15.0)
                                         .strong()
-                                        .color(Color32::WHITE),
+                                        .color(if is_planned {
+                                            Color32::from_rgb(160, 170, 185)
+                                        } else {
+                                            Color32::WHITE
+                                        }),
                                 );
                                 ui.add_space(4.0);
                                 ui.label(
-                                    egui::RichText::new(ws.subtitle())
-                                        .size(11.5)
-                                        .color(Color32::from_rgb(150, 165, 185)),
+                                    egui::RichText::new(ws.full_title())
+                                        .size(10.5)
+                                        .color(Color32::from_rgb(130, 145, 165)),
                                 );
 
                                 if is_selected {
                                     ui.add_space(8.0);
                                     ui.label(
-                                        egui::RichText::new("✓ Primary Workspace")
+                                        egui::RichText::new("✓ Primary")
                                             .size(11.0)
                                             .strong()
                                             .color(Color32::from_rgb(0, 162, 232)),
                                     );
+                                } else if is_planned {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        egui::RichText::new("Planned")
+                                            .size(10.5)
+                                            .color(Color32::from_rgb(220, 160, 40)),
+                                    );
                                 }
                             },
                         );
+
+                        if is_planned {
+                            response.on_hover_text(format!(
+                                "{}\n{}\nStatus: Planned",
+                                ws.full_title(),
+                                ws.subtitle()
+                            ));
+                        }
                     }
                 });
 

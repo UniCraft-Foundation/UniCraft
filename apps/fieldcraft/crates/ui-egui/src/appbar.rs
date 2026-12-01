@@ -150,7 +150,7 @@ fn bar(app: &mut ModelApp, ui: &mut egui::Ui, r: Rect, content: Rect) {
             tip: "Report a bug: draft a GitHub issue with the version, the OS and the last error; nothing is sent until you submit it",
             icon_only: false,
         },
-        pills: unicraft_shared::module_switcher_pills(unicraft_shared::WorkspaceType::FieldCraft),
+        pills: unicraft_shared::module_switcher_pills(unicraft_shared::WorkspaceType::SIM),
         search: false,
         search_shortcut: None,
         assistant: false,
@@ -203,63 +203,18 @@ fn bar(app: &mut ModelApp, ui: &mut egui::Ui, r: Rect, content: Rect) {
     } else {
         false
     };
-    let (drawn_left, solve_drawn) = if offer.width() >= solve_w {
-        let solve = Rect::from_center_size(pos2(offer.right() - solve_w / 2.0, cy), vec2(solve_w, k.control_height));
-        solve_button(app, ui, solve, out.offer_labeled);
-        app.place("app_bar:solve", solve);
-        (solve.left(), true)
-    } else if !out.offer_labeled && offer.width() >= COMPACT_SOLVE_MIN_W {
-        // The kit's "offered" slot steps down to 32 px before overflowing; `icon_label_width`
-        // for a primary button without text is 52 px, so paint a compact icon button instead of
-        // letting Solve vanish from both the bar and the More menu.
-        let w = offer.width().min(COMPACT_SOLVE_MAX_W);
-        let solve = Rect::from_center_size(pos2(offer.right() - w / 2.0, cy), vec2(w, k.control_height));
-        solve_compact_button(app, ui, solve);
-        app.place("app_bar:solve", solve);
-        (solve.left(), true)
-    } else {
-        (offer.right(), false)
-    };
+    let (drawn_left, solve_drawn) = (offer.right(), false);
 
-    if let Some(active) = unicraft_shared::sync_manager().lock().ok().and_then(|mgr| mgr.active_model().cloned()) {
-        let (bg_color, text_color, label) = match active.sync_status {
-            unicraft_shared::SyncStatus::Synced => {
-                (egui::Color32::from_rgb(20, 50, 35), egui::Color32::from_rgb(100, 220, 150), format!("✓ Synced ({})", active.model_name))
-            }
-            unicraft_shared::SyncStatus::Synchronizing => {
-                (egui::Color32::from_rgb(20, 40, 60), egui::Color32::from_rgb(120, 190, 255), "⟳ Syncing...".into())
-            }
-            unicraft_shared::SyncStatus::UpdateAvailable => {
-                (egui::Color32::from_rgb(60, 50, 10), egui::Color32::from_rgb(255, 210, 100), "⬆ Update Available".into())
-            }
-            unicraft_shared::SyncStatus::Failed => {
-                (egui::Color32::from_rgb(60, 20, 20), egui::Color32::from_rgb(255, 120, 120), "⚠ Sync Failed".into())
-            }
-        };
-
-        let font = egui::FontId::proportional(11.5);
-        let text_w = ui.painter().layout_no_wrap(label.clone(), font.clone(), text_color).size().x;
-        let pill_rect = Rect::from_center_size(pos2(drawn_left - (text_w / 2.0 + 12.0), cy), vec2(text_w + 16.0, 22.0));
-
-        ui.painter().rect_filled(pill_rect, egui::CornerRadius::same(11), bg_color);
-        ui.painter().rect_stroke(
-            pill_rect,
-            egui::CornerRadius::same(11),
-            egui::Stroke::new(1.0, text_color.gamma_multiply(0.4)),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(pill_rect.center(), egui::Align2::CENTER_CENTER, label, font, text_color);
-    }
-    fill_overflow_rows(app, &mut out.overflow_items, !solve_drawn, !update_drawn);
+    fill_overflow_rows(app, &mut out.overflow_items, false, !update_drawn);
     if let Some(action) = app_bar::overflow_menu(ui.ctx(), &out.overflow_items, out.overflow_button) {
         out.actions.push(action);
     }
     for action in &out.actions {
         if let BarAction::Pill { id } = action {
             match id.strip_prefix("ws:") {
-                Some("SolidCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::SolidCraft),
-                Some("PCBCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::PcbCraft),
-                Some("FieldCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::FieldCraft),
+                Some("MCAD") | Some("SolidCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::MCAD),
+                Some("ECAD") | Some("PCBCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::ECAD),
+                Some("SIM") | Some("FieldCraft") => app.requested_workspace_switch = Some(unicraft_shared::WorkspaceType::SIM),
                 _ => {}
             }
         }

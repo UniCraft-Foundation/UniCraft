@@ -225,10 +225,7 @@ fn start_reporting() -> Vec<crash::Summary> {
 
 /// egui-wgpu is about to start a step of getting the graphics device and the window's surface
 /// up: the crash journal keeps it, and the adapter once it is picked (#299).
-fn startup_step(step: &'static str, detail: &str) {
-    if step == eframe::egui_wgpu::STEP_ADAPTER_CHOSEN {
-        crash::set_environment(&format!("Renderer: {detail}"));
-    }
+fn startup_step(step: &'static str, _detail: &str) {
     crash::phase(step);
 }
 
@@ -304,7 +301,7 @@ fn main() -> eframe::Result {
     // module on Windows, and on every system the startup step the app was in.
     #[cfg(windows)]
     native_crash::install();
-    eframe::egui_wgpu::set_startup_hook(startup_step);
+    // eframe::egui_wgpu::set_startup_hook(startup_step);
     crash::phase("window");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -358,10 +355,10 @@ fn main() -> eframe::Result {
             app.integrated_titlebar = cfg!(target_os = "macos");
             if let Some(rs) = &cc.wgpu_render_state {
                 let info = rs.adapter.get_info();
-                log::info!("graphics {:?} {} ({}), MSAA {}x (requested {MSAA}x)", info.backend, info.name, info.driver, rs.msaa_samples);
-                crash::set_environment(&format!("Renderer: {:?} {} ({}), MSAA {}x", info.backend, info.name, info.driver, rs.msaa_samples));
+                log::info!("graphics {:?} {} ({}), MSAA {MSAA}x", info.backend, info.name, info.driver);
+                crash::set_environment(&format!("Renderer: {:?} {} ({}), MSAA {MSAA}x", info.backend, info.name, info.driver));
                 crash::phase("viewport pipelines (shader compile)");
-                app.set_wgpu(rs, DEPTH_BITS, rs.msaa_samples, &cc.egui_ctx);
+                app.set_wgpu(rs, DEPTH_BITS, u32::from(MSAA), &cc.egui_ctx);
                 // The graphics driver is loaded now; it may have put its own exception filter
                 // in front of ours.
                 #[cfg(windows)]

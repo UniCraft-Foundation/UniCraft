@@ -1150,9 +1150,12 @@ fn resize(app: &mut ModelApp, ui: &egui::Ui, id: egui::Id, card: Rect, width: f3
     if response.dragged() && delta.is_finite() {
         let next = (width + delta).clamp(MIN_WIDTH, MAX_WIDTH);
         ui.ctx().data_mut(|d| d.insert_temp(id, next));
+        app.ui.browser_width = next;
     }
     if response.drag_stopped() {
-        app.ui.browser_width = width;
+        if let Some(w) = ui.ctx().data(|d| d.get_temp::<f32>(id)) {
+            app.ui.browser_width = w;
+        }
         ui.ctx().data_mut(|d| d.remove::<f32>(id));
     }
 }

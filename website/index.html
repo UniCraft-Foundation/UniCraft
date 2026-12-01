@@ -137,11 +137,11 @@
 
             <!-- Inter-Linked Workspaces Flow Grid -->
             <div class="demo-workspace-active">
-                <!-- SolidCraft ⇄ FieldCraft Link -->
+                <!-- MCAD ⇄ SIM Link -->
                 <div class="linked-pair-card">
                     <div class="pair-header">
-                        <span class="badge-link sc-fc-badge">SolidCraft ⇄ FieldCraft</span>
-                        <span class="link-label">MCAD ➔ Multiphysics SIMS</span>
+                        <span class="badge-link sc-fc-badge">MCAD ⇄ SIM</span>
+                        <span class="link-label">MCAD ➔ Multiphysics SIM</span>
                     </div>
                     <p class="pair-desc">Direct STEP geometry & material properties propagation. Mechanical CAD modifications automatically re-trigger FEA stress & CFD fluid meshes.</p>
                     <div class="pair-tags">
@@ -151,10 +151,10 @@
                     </div>
                 </div>
 
-                <!-- SolidCraft ⇄ PCBCraft Link -->
+                <!-- MCAD ⇄ ECAD Link -->
                 <div class="linked-pair-card">
                     <div class="pair-header">
-                        <span class="badge-link sc-pcb-badge">SolidCraft ⇄ PCBCraft</span>
+                        <span class="badge-link sc-pcb-badge">MCAD ⇄ ECAD</span>
                         <span class="link-label">MCAD ➔ ECAD Enclosures</span>
                     </div>
                     <p class="pair-desc">Automatic 3D PCB board geometry & component footprint extraction into 3D CAD for enclosure fit, clearance verification, and collision detection.</p>
@@ -165,11 +165,11 @@
                     </div>
                 </div>
 
-                <!-- PCBCraft ⇄ FieldCraft Link -->
+                <!-- ECAD ⇄ SIM Link -->
                 <div class="linked-pair-card">
                     <div class="pair-header">
-                        <span class="badge-link pcb-fc-badge">PCBCraft ⇄ FieldCraft</span>
-                        <span class="link-label">ECAD ➔ Thermal SIMS</span>
+                        <span class="badge-link pcb-fc-badge">ECAD ⇄ SIM</span>
+                        <span class="link-label">ECAD ➔ Thermal SIM</span>
                     </div>
                     <p class="pair-desc">High-density copper trace power dissipation data linked directly into thermal CFD & LBM solvers for board heat management.</p>
                     <div class="pair-tags">
@@ -187,16 +187,16 @@
         <div class="container">
             <div class="section-header text-center">
                 <span class="section-subtitle">Integrated Engineering Applications</span>
-                <h2 class="section-title">Three Specialized Workspaces. One Monolithic Binary.</h2>
+                <h2 class="section-title">Six Engineering Workspaces. One Monolithic Binary.</h2>
                 <p class="section-description">
-                    Switch seamlessly between 3D mechanical CAD, circuit ECAD layout, and multiphysics simulation with zero window clutter or manual translation steps.
+                    Switch seamlessly between 3D mechanical MCAD, circuit ECAD layout, SIM multiphysics simulation, CAM, Data, and TREE version control with zero window clutter or manual translation steps.
                 </p>
             </div>
 
             <div class="workspace-grid">
-                <!-- SolidCraft -->
+                <!-- MCAD -->
                 <div class="workspace-feature-card">
-                    <div class="card-badge sc-badge">SolidCraft</div>
+                    <div class="card-badge sc-badge">MCAD</div>
                     <h3 class="card-title">Parametric 3D Solid Modeling</h3>
                     <p class="card-text">
                         High-precision B-Rep boundary representation kernel built natively in Rust. Design parametric sketches with exact constraints, extrusions, revolutions, fillets, chamfers, and sheet metal logic.
@@ -209,9 +209,9 @@
                     </ul>
                 </div>
 
-                <!-- PCBCraft -->
+                <!-- ECAD -->
                 <div class="workspace-feature-card">
-                    <div class="card-badge pcb-badge">PCBCraft</div>
+                    <div class="card-badge pcb-badge">ECAD</div>
                     <h3 class="card-title">Circuit Schematic & Board Layout</h3>
                     <p class="card-text">
                         Full ECAD suite for circuit schematic capture and high-density printed circuit board routing. Native support for KiCad schematics and footprint libraries with 3D enclosure collision checking.
@@ -224,9 +224,9 @@
                     </ul>
                 </div>
 
-                <!-- FieldCraft -->
+                <!-- SIM -->
                 <div class="workspace-feature-card">
-                    <div class="card-badge fc-badge">FieldCraft</div>
+                    <div class="card-badge fc-badge">SIM</div>
                     <h3 class="card-title">Multiphysics FEA & CFD Simulation</h3>
                     <p class="card-text">
                         Finite Element Analysis (FEA) and Lattice Boltzmann Method (LBM) fluid dynamics solver engine. Test mechanical stress, thermal expansion, structural load, and fluid flow on live CAD geometry.
@@ -495,10 +495,12 @@
             <div class="footer-links">
                 <div class="footer-col">
                     <h5>Workspaces</h5>
-                    <a href="#workspaces">SolidCraft (3D CAD)</a>
-                    <a href="#workspaces">PCBCraft (ECAD)</a>
-                    <a href="#workspaces">FieldCraft (SIMS)</a>
-                    <a href="#roadmap">AnaCraft (Data Vis)</a>
+                    <a href="#workspaces">MCAD (3D Mechanical CAD)</a>
+                    <a href="#workspaces">ECAD (Electronic CAD)</a>
+                    <a href="#workspaces">SIM (Engineering Simulation)</a>
+                    <a href="#workspaces">CAM (Manufacturing)</a>
+                    <a href="#workspaces">Data (Scientific Visualization)</a>
+                    <a href="#workspaces">TREE (Version Control)</a>
                 </div>
 
                 <div class="footer-col">

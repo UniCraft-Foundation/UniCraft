@@ -1,0 +1,194 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="UniCraft CAM module icon with metallic cube and drill bit">
+<title>UniCraft CAM</title>
+<defs>
+  <clipPath id="faceLeft"><path d="M-83.6 44.8A6 6 0 0 0 -80.6 50L-12 89.61A6 6 0 0 0 -3 84.41L-3 5.2A6 6 0 0 0 -6 0L-74.6 -39.61A6 6 0 0 0 -83.6 -34.41Z"/></clipPath>
+  <clipPath id="faceRight"><path d="M83.6 44.8A6 6 0 0 1 80.6 50L12 89.61A6 6 0 0 1 3 84.41L3 5.2A6 6 0 0 1 6 0L74.6 -39.61A6 6 0 0 1 83.6 -34.41Z"/></clipPath>
+  <clipPath id="faceTop"><path d="M-3 -94.8A6 6 0 0 1 3 -94.8L71.6 -55.2A6 6 0 0 1 71.6 -44.8L3 -5.2A6 6 0 0 1 -3 -5.2L-71.6 -44.8A6 6 0 0 1 -71.6 -55.2Z"/></clipPath>
+
+  <!-- ===== Metallic gradients ===== -->
+  <linearGradient id="metalLeft" x1="-83.6" y1="-39.6" x2="-3" y2="89.6" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#E3E8EF"/>
+    <stop offset="0.28" stop-color="#B7C0CC"/>
+    <stop offset="0.55" stop-color="#8B96A5"/>
+    <stop offset="0.78" stop-color="#A9B4C2"/>
+    <stop offset="1" stop-color="#6E7987"/>
+  </linearGradient>
+
+  <linearGradient id="metalRight" x1="3" y1="-39.6" x2="83.6" y2="89.6" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#7C8794"/>
+    <stop offset="0.30" stop-color="#5A6472"/>
+    <stop offset="0.58" stop-color="#3B434E"/>
+    <stop offset="0.80" stop-color="#525C69"/>
+    <stop offset="1" stop-color="#2A313A"/>
+  </linearGradient>
+
+  <linearGradient id="metalTop" x1="-71.6" y1="-55.2" x2="71.6" y2="-5.2" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#F5F8FB"/>
+    <stop offset="0.35" stop-color="#D3DAE3"/>
+    <stop offset="0.65" stop-color="#AEB9C6"/>
+    <stop offset="1" stop-color="#8A96A5"/>
+  </linearGradient>
+
+  <filter id="softShadow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="2"/>
+  </filter>
+
+  <linearGradient id="bitGrad" x1="-6" y1="0" x2="6" y2="0" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#F8FAFC"/>
+    <stop offset="0.22" stop-color="#CBD5E1"/>
+    <stop offset="0.55" stop-color="#94A3B8"/>
+    <stop offset="1" stop-color="#475569"/>
+  </linearGradient>
+
+  <clipPath id="bitBody">
+    <path d="M-6 0L-6 -56A6 3.5 0 0 1 6 -56L6 0A6 3.5 0 0 1 -6 0Z"/>
+  </clipPath>
+</defs>
+
+<g transform="translate(128 128) scale(0.98)">
+
+  <!-- ================= LEFT FACE (metallic) ================= -->
+  <path d="M-83.6 44.8A6 6 0 0 0 -80.6 50L-12 89.61A6 6 0 0 0 -3 84.41L-3 5.2A6 6 0 0 0 -6 0L-74.6 -39.61A6 6 0 0 0 -83.6 -34.41Z" fill="url(#metalLeft)"/>
+  <g clip-path="url(#faceLeft)">
+    <!-- brushed metal streaks -->
+    <g stroke="#FFFFFF" stroke-width="0.6" opacity="0.18">
+      <path d="M-90 40L-90 -60" transform="translate(6 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(14 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(24 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(36 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(50 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(64 0)"/>
+    </g>
+    <g stroke="#0B1220" stroke-width="0.5" opacity="0.12">
+      <path d="M-90 40L-90 -60" transform="translate(10 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(19 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(30 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(43 0)"/>
+      <path d="M-90 40L-90 -60" transform="translate(57 0)"/>
+    </g>
+  </g>
+
+  <!-- ================= RIGHT FACE (metallic) ================= -->
+  <path d="M83.6 44.8A6 6 0 0 1 80.6 50L12 89.61A6 6 0 0 1 3 84.41L3 5.2A6 6 0 0 1 6 0L74.6 -39.61A6 6 0 0 1 83.6 -34.41Z" fill="url(#metalRight)"/>
+  <g clip-path="url(#faceRight)">
+    <g stroke="#FFFFFF" stroke-width="0.5" opacity="0.10">
+      <path d="M3 90L3 -60" transform="translate(8 0)"/>
+      <path d="M3 90L3 -60" transform="translate(18 0)"/>
+      <path d="M3 90L3 -60" transform="translate(30 0)"/>
+      <path d="M3 90L3 -60" transform="translate(44 0)"/>
+      <path d="M3 90L3 -60" transform="translate(58 0)"/>
+      <path d="M3 90L3 -60" transform="translate(70 0)"/>
+    </g>
+    <g stroke="#000000" stroke-width="0.5" opacity="0.18">
+      <path d="M3 90L3 -60" transform="translate(13 0)"/>
+      <path d="M3 90L3 -60" transform="translate(24 0)"/>
+      <path d="M3 90L3 -60" transform="translate(37 0)"/>
+      <path d="M3 90L3 -60" transform="translate(51 0)"/>
+      <path d="M3 90L3 -60" transform="translate(64 0)"/>
+    </g>
+  </g>
+
+  <!-- ================= TOP FACE (metallic) ================= -->
+  <path d="M-3 -94.8A6 6 0 0 1 3 -94.8L71.6 -55.2A6 6 0 0 1 71.6 -44.8L3 -5.2A6 6 0 0 1 -3 -5.2L-71.6 -44.8A6 6 0 0 1 -71.6 -55.2Z" fill="url(#metalTop)"/>
+  <g clip-path="url(#faceTop)">
+    <!-- diagonal light bands for polished-metal sheen -->
+    <g fill="#FFFFFF" opacity="0.22">
+      <polygon points="-71.6,-44.8 -55,-44.8 -20,-75 -36.6,-75"/>
+      <polygon points="-20,-44.8 8,-44.8 60,-95 32,-95"/>
+    </g>
+    <g fill="#000000" opacity="0.10">
+      <polygon points="10,-44.8 26,-44.8 71.6,-90 55.6,-90"/>
+    </g>
+  </g>
+
+  <!-- CAM TOOLPATH on top face -->
+  <g clip-path="url(#faceTop)">
+    <g transform="translate(0 -34)">
+
+      <g filter="url(#softShadow)" opacity="0.42">
+        <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17"
+              fill="none" stroke="#0F172A" stroke-width="6.5"
+              stroke-linecap="round" stroke-linejoin="round"
+              transform="translate(2.8 3.6)"/>
+        <ellipse cx="-43.97" cy="-13.4" rx="9.8" ry="5.66" fill="#0F172A"/>
+      </g>
+
+      <g fill="none" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17" stroke="#1E293B" transform="translate(0 4.2)"/>
+        <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17" stroke="#2C3A52" transform="translate(0 3.5)"/>
+        <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17" stroke="#3D4E6B" transform="translate(0 2.8)"/>
+        <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17" stroke="#506484" transform="translate(0 2.1)"/>
+        <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17" stroke="#64789A" transform="translate(0 1.4)"/>
+        <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17" stroke="#8397B5" transform="translate(0 0.7)"/>
+      </g>
+
+      <ellipse cx="-46.77" cy="-12.8" rx="9.8" ry="5.66" fill="#92400E"/>
+      <ellipse cx="-46.77" cy="-13.5" rx="9.8" ry="5.66" fill="#A3540F"/>
+      <ellipse cx="-46.77" cy="-14.2" rx="9.8" ry="5.66" fill="#B96812"/>
+      <ellipse cx="-46.77" cy="-14.9" rx="9.8" ry="5.66" fill="#CC7B16"/>
+      <ellipse cx="-46.77" cy="-15.6" rx="9.8" ry="5.66" fill="#DE901B"/>
+      <ellipse cx="-46.77" cy="-16.3" rx="9.8" ry="5.66" fill="#F5A524"/>
+
+      <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17"
+            fill="none" stroke="#EDE9FE" stroke-width="6.5"
+            stroke-linecap="round" stroke-linejoin="round"/>
+
+      <path d="M-1.73 -43L46.77 -15L31.78 -6.35L-16.71 -34.35L-31.78 -25.65L16.71 2.35L1.73 11L-46.77 -17"
+            fill="none" stroke="#FFFFFF" stroke-width="1.7" opacity="0.75"
+            stroke-linecap="round" stroke-linejoin="round"
+            transform="translate(0 -0.9)"/>
+
+      <ellipse cx="-46.77" cy="-17" rx="9.8" ry="5.66" fill="#F5A524"/>
+      <ellipse cx="-46.77" cy="-17" rx="6.8" ry="3.9" fill="#FBBF24"/>
+      <ellipse cx="-48" cy="-18" rx="2.6" ry="1.5" fill="#FEF3C7" opacity="0.9"/>
+
+    </g>
+  </g>
+
+  <!-- ================= DRILL BIT ================= -->
+  <g transform="translate(0 -34)">
+    <g transform="translate(-46.77 -17)">
+
+      <ellipse cx="0" cy="0.2" rx="7" ry="4.2" fill="#78350F" opacity="0.55"/>
+      <ellipse cx="0" cy="0.2" rx="6.2" ry="3.6" fill="#451A03" opacity="0.5"/>
+
+      <path d="M-6 0L-6 -56A6 3.5 0 0 1 6 -56L6 0A6 3.5 0 0 1 -6 0Z" fill="url(#bitGrad)"/>
+
+      <g clip-path="url(#bitBody)">
+        <g fill="none" stroke="#64748B" stroke-width="2.6" stroke-linecap="butt" opacity="0.9">
+          <path d="M-24 8L-14 -62"/>
+          <path d="M-19 8L-9 -62"/>
+          <path d="M-14 8L-4 -62"/>
+          <path d="M-9 8L1 -62"/>
+          <path d="M-4 8L6 -62"/>
+          <path d="M1 8L11 -62"/>
+          <path d="M6 8L16 -62"/>
+          <path d="M11 8L21 -62"/>
+          <path d="M16 8L26 -62"/>
+        </g>
+        <g fill="none" stroke="#E2E8F0" stroke-width="1.3" stroke-linecap="butt" opacity="0.75">
+          <path d="M-21.4 8L-11.4 -62"/>
+          <path d="M-16.4 8L-6.4 -62"/>
+          <path d="M-11.4 8L-1.4 -62"/>
+          <path d="M-6.4 8L3.6 -62"/>
+          <path d="M-1.4 8L8.6 -62"/>
+          <path d="M3.6 8L13.6 -62"/>
+          <path d="M8.6 8L18.6 -62"/>
+          <path d="M13.6 8L23.6 -62"/>
+        </g>
+        <path d="M-4.6 2L-4.6 -54" fill="none" stroke="#F8FAFC" stroke-width="1.1" opacity="0.85"/>
+        <path d="M4.4 2L4.4 -54" fill="none" stroke="#334155" stroke-width="1.3" opacity="0.55"/>
+      </g>
+
+      <path d="M-6 0L-6 -56A6 3.5 0 0 1 6 -56L6 0A6 3.5 0 0 1 -6 0Z"
+            fill="none" stroke="#334155" stroke-width="0.7" opacity="0.8"/>
+
+      <ellipse cx="0" cy="-56" rx="6" ry="3.5" fill="#CBD5E1" stroke="#334155" stroke-width="0.6"/>
+      <ellipse cx="0" cy="-56" rx="3.6" ry="2" fill="#94A3B8"/>
+      <ellipse cx="-0.8" cy="-56.8" rx="1.6" ry="0.8" fill="#F8FAFC" opacity="0.9"/>
+
+    </g>
+  </g>
+
+</g>
+</svg>

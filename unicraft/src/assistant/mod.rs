@@ -127,9 +127,10 @@ impl SharedAssistantPanel {
                             .add_user_message(user_input.clone(), active_workspace);
 
                         let response_text = match active_workspace {
-                            WorkspaceType::SolidCraft => handle_solidcraft_query(&user_input),
-                            WorkspaceType::PcbCraft => handle_pcbcraft_query(&user_input),
-                            WorkspaceType::FieldCraft => handle_fieldcraft_query(&user_input),
+                            WorkspaceType::MCAD => handle_solidcraft_query(&user_input),
+                            WorkspaceType::ECAD => handle_pcbcraft_query(&user_input),
+                            WorkspaceType::SIM => handle_fieldcraft_query(&user_input),
+                            _ => format!("[{} Engine] Planned module query.", active_workspace.name()),
                         };
 
                         self.session
