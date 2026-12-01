@@ -10,8 +10,8 @@
 use crate::SolveApp;
 use crate::prefs::Prefs;
 
-pub const KOFI_URL: &str = "https://ko-fi.com/bherbruck";
-pub const DISCORD_URL: &str = "https://discord.gg/FtU4NQNVDH";
+pub const KOFI_URL: &str = "https://ko-fi.com/mouradabidi";
+pub const DISCORD_URL: &str = "https://discord.com/invite/yXyzB8mBV";
 
 /// One link and every place that shows it.
 pub struct Link {
@@ -96,9 +96,23 @@ pub fn title_bar(app: &SolveApp) -> impl Iterator<Item = &'static Link> + '_ {
     LINKS.iter().filter(|l| (l.shown)(&app.preferences))
 }
 
-/// Donate and Discord pills are removed in UniCraft.
-pub fn pills(_app: &SolveApp, _wide: bool) -> Vec<solidcraft_ui_kit::app_bar::Pill<'static>> {
-    Vec::new()
+/// The title bar's pills, left to right; `wide` gives the named ones their name.
+pub fn pills(app: &SolveApp, wide: bool) -> Vec<solidcraft_ui_kit::app_bar::Pill<'static>> {
+    title_bar(app)
+        .map(|l| solidcraft_ui_kit::app_bar::Pill {
+            id: l.id,
+            icon: l.icon,
+            label: if l.named { solidcraft_ui_text::tr_by_id(l.button) } else { "" },
+            labelled: l.named && wide,
+            tip: solidcraft_ui_text::tr_by_id(l.tip),
+            hide_tip: solidcraft_ui_text::tr_by_id(l.hide_tip),
+            name: solidcraft_ui_text::tr_by_id(l.name),
+            hide_name: solidcraft_ui_text::tr_by_id(l.hide_name),
+            fill: l.fill,
+            ink: egui::Color32::WHITE,
+            stroke: None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -110,7 +124,7 @@ mod tests {
         crate::i18n::install();
         let ctx = egui::Context::default();
         let urls: Vec<_> = LINKS.iter().map(|l| l.url).collect();
-        assert_eq!(urls, ["https://ko-fi.com/bherbruck", "https://discord.gg/FtU4NQNVDH"]);
+        assert_eq!(urls, ["https://ko-fi.com/mouradabidi", "https://discord.com/invite/yXyzB8mBV"]);
         for link in LINKS {
             ctx.begin_pass(egui::RawInput::default());
             assert!(run(&ctx, link.id), "{}", link.id);
@@ -134,7 +148,7 @@ mod tests {
         crate::i18n::install();
         for link in LINKS {
             for id in [link.menu, link.button, link.label, link.tip, link.hide_tip, link.name, link.hide_name] {
-                assert_ne!(solidcraft_ui_text::tr(id), id, "{id} has no English text");
+                assert_ne!(solidcraft_ui_text::tr_by_id(id), id, "{id} has no English text");
             }
             assert!(solidcraft_look::icons::SET.has_master(link.icon), "{}", link.icon);
         }

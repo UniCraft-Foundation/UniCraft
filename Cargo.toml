@@ -74,6 +74,7 @@ pcbcraft-geometry = { path = "apps/pcbcraft/crates/geometry" }
 # SolidCraft workspace dependencies
 craft-plugin = { path = "apps/solidcraft/crates/craft-plugin" }
 craft-plugin-wasm = { path = "apps/solidcraft/crates/craft-plugin-wasm" }
+craft-script = { path = "apps/solidcraft/crates/script" }
 solidcraft-geom = { path = "apps/solidcraft/crates/geom" }
 solidcraft-profile = { path = "apps/solidcraft/crates/profile" }
 solidcraft-develop = { path = "apps/solidcraft/crates/develop" }
@@ -88,6 +89,7 @@ solidcraft-gpu = { path = "apps/solidcraft/crates/gpu" }
 solidcraft-doc = { path = "apps/solidcraft/crates/doc" }
 solidcraft-format = { path = "apps/solidcraft/crates/format" }
 solidcraft-io = { path = "apps/solidcraft/crates/io" }
+solidcraft-exchange = { path = "apps/solidcraft/crates/exchange" }
 solidcraft-design-preview = { path = "apps/solidcraft/crates/design-preview" }
 solidcraft-icon-svg = { path = "apps/solidcraft/crates/icon-svg" }
 solidcraft-engine = { path = "apps/solidcraft/crates/engine" }
@@ -99,7 +101,7 @@ solidcraft-ui-registry = { path = "apps/solidcraft/crates/ui-registry" }
 solidcraft-color = { path = "apps/solidcraft/crates/color" }
 solidcraft-display-units = { path = "apps/solidcraft/crates/display-units" }
 solidcraft-ui-text = { path = "apps/solidcraft/crates/ui-text" }
-solidcraft-ui-text-macros = { path = "apps/solidcraft/crates/ui-text" }
+solidcraft-ui-text-macros = { path = "apps/solidcraft/crates/ui-text-macros" }
 solidcraft-theme = { path = "apps/solidcraft/crates/theme" }
 solidcraft-viewport = { path = "apps/solidcraft/crates/viewport" }
 solidcraft-views = { path = "apps/solidcraft/crates/views" }
@@ -171,6 +173,7 @@ flate2 = "1.1"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 resvg = { version = "0.50", default-features = false }
 toml = "1"
+rhai = { version = "1.27", default-features = false, features = ["std", "sync", "no_time", "no_custom_syntax"] }
 
 egui = { version = "0.37", features = ["default_fonts"] }
 eframe = { version = "0.37", default-features = false, features = ["persistence"] }
@@ -195,7 +198,10 @@ epaint_default_fonts = { path = "apps/solidcraft/vendor/egui/crates/epaint_defau
 winit = { path = "apps/solidcraft/vendor/winit" }
 
 [patch."https://github.com/tangency-labs/solidcraft.git"]
+craft-script = { path = "apps/solidcraft/crates/script" }
+solidcraft-exchange = { path = "apps/solidcraft/crates/exchange" }
 solidcraft-ui-text = { path = "apps/solidcraft/crates/ui-text" }
+solidcraft-ui-text-macros = { path = "apps/solidcraft/crates/ui-text-macros" }
 solidcraft-ui-kit = { path = "apps/solidcraft/crates/ui-kit" }
 solidcraft-ui-registry = { path = "apps/solidcraft/crates/ui-registry" }
 solidcraft-theme = { path = "apps/solidcraft/crates/theme" }

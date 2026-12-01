@@ -474,15 +474,6 @@ pub mod application {
                 }
                 id.to_owned()
             };
-            let stable_saved = |id: &str| -> String {
-                if id == "donate" && !pills.is_empty() {
-                    return pills[0].to_string();
-                }
-                if id == "discord" && pills.len() >= 2 {
-                    return pills[1].to_string();
-                }
-                id.to_owned()
-            };
             for p in saved.items.iter().filter(|p| p.shown) {
                 let zone = if p.zone == SavedZone::Start { Zone::Start } else { Zone::End };
                 let object_width = if p.id.starts_with("separator:") {
@@ -494,10 +485,7 @@ pub mod application {
                 };
                 if let Some(w) = object_width {
                     items.push(Item::new(&p.id, zone, &[w], 0));
-                } else if let Some(slot) = slots.iter().find(|s| {
-                    let st = stable(&s.id);
-                    st == p.id || st == stable_saved(&p.id)
-                }) {
+                } else if let Some(slot) = slots.iter().find(|s| stable(&s.id) == p.id) {
                     let mut slot = slot.clone();
                     slot.zone = zone;
                     items.push(slot);

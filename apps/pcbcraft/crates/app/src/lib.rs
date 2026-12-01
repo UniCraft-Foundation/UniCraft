@@ -227,51 +227,8 @@ fn utilities(ui: &mut Ui, width: f32, assistant: Option<(bool, bool)>) -> Utilit
 
     // Module Switcher in ECAD app bar
     ui.add_space(Tokens::get().space_8);
-    for &ws in &unicraft_shared::WorkspaceType::ALL {
-        let is_active = ws == unicraft_shared::WorkspaceType::ECAD;
-        let is_planned = ws.is_planned();
-        let show_text = width >= 600.0 || is_active;
-        let icon_size = 18.0;
-        let font = egui::FontId::proportional(12.0);
-        let text_w = if show_text { ui.painter().layout_no_wrap(ws.name().to_string(), font.clone(), egui::Color32::WHITE).size().x } else { 0.0 };
-        let btn_w = if show_text { icon_size + 18.0 + text_w } else { 28.0 };
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(btn_w, 26.0), egui::Sense::click());
-
-        if response.clicked() && !is_active && !is_planned {
-            picked.requested_workspace_switch = Some(ws);
-        }
-
-        let bg = if is_active {
-            egui::Color32::from_rgb(34, 44, 62)
-        } else if response.hovered() {
-            egui::Color32::from_rgb(40, 48, 65)
-        } else {
-            egui::Color32::from_rgb(26, 30, 42)
-        };
-
-        let stroke = if is_active {
-            egui::Stroke::new(1.2, egui::Color32::from_rgb(0, 162, 232))
-        } else {
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(50, 58, 76))
-        };
-
-        ui.painter().rect(rect, egui::CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
-
-        let icon_rect = if show_text {
-            egui::Rect::from_center_size(egui::pos2(rect.min.x + 14.0, rect.center().y), egui::Vec2::splat(icon_size))
-        } else {
-            egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(icon_size))
-        };
-
-        unicraft_shared::draw_workspace_icon(ui, ws, icon_rect, is_active);
-
-        if show_text {
-            let text_pos = egui::pos2(icon_rect.right() + 4.0, rect.center().y - 6.0);
-            let text_color = if is_active { egui::Color32::from_rgb(240, 245, 255) } else { egui::Color32::from_rgb(180, 190, 205) };
-            ui.painter().text(text_pos, egui::Align2::LEFT_TOP, ws.name(), font, text_color);
-        }
-
-        response.on_hover_text(format!("Switch to {}", ws.full_title()));
+    if let Some(ws) = unicraft_shared::render_module_switcher(ui, unicraft_shared::WorkspaceType::ECAD) {
+        picked.requested_workspace_switch = Some(ws);
     }
 
     picked
@@ -372,6 +329,8 @@ enum Dialog {
 #[derive(Debug, Default)]
 pub struct PcbApp {
     pub requested_workspace_switch: Option<unicraft_shared::WorkspaceType>,
+    pub requested_settings_open: bool,
+    pub requested_home_open: bool,
     #[cfg(not(target_arch = "wasm32"))]
     automation: ui_automation::Automation,
     clipboard_request: Option<(ViewInput, bool)>,

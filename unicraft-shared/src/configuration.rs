@@ -47,7 +47,7 @@ impl Default for AppearanceConfig {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::Dark,
-            primary_accent: [0, 162, 232],
+            primary_accent: [8, 135, 43], // UniCraft Green `#08872B`
             dark_background: [24, 28, 36],
             light_background: [240, 242, 245],
         }
@@ -71,7 +71,7 @@ impl Default for BackgroundGridConfig {
             grid_spacing: 10.0,
             grid_scale: 1.0,
             grid_style: GridStyle::Lines,
-            custom_background_color: [30, 34, 42],
+            custom_background_color: [24, 28, 36], // SIM default background
             use_custom_background: false,
         }
     }
@@ -171,6 +171,14 @@ impl Default for ProjectsFilesConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecentFileItem {
+    pub name: String,
+    pub path: PathBuf,
+    pub workspace: WorkspaceType,
+    pub last_opened_secs: u64,
+}
+
 /// Central UniCraft application settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UniCraftConfig {
@@ -191,6 +199,8 @@ pub struct UniCraftConfig {
     pub navigation: NavigationConfig,
     pub ai_assistant: AiAssistantConfig,
     pub projects: ProjectsFilesConfig,
+    #[serde(default)]
+    pub recent_files: Vec<RecentFileItem>,
 }
 
 impl Default for UniCraftConfig {
@@ -220,6 +230,7 @@ impl Default for UniCraftConfig {
             navigation: NavigationConfig::default(),
             ai_assistant: AiAssistantConfig::default(),
             projects: ProjectsFilesConfig::default(),
+            recent_files: Vec::new(),
         }
     }
 }

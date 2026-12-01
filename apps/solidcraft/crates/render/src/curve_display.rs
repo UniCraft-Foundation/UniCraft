@@ -85,9 +85,9 @@ impl Hull {
         let n = self.len;
         let mut work = self.p;
         let (mut l, mut r) = (Hull { len: n, p: [[0.0; 4]; MAX_CONTROLS] }, Hull { len: n, p: [[0.0; 4]; MAX_CONTROLS] });
-        for (level, slot) in l.p.iter_mut().enumerate().take(n) {
+        for level in 0..n {
             let last = n - 1 - level;
-            *slot = work[0];
+            l.p[level] = work[0];
             r.p[last] = work[last];
             for i in 0..last {
                 work[i] = mix(work[i], work[i + 1], 0.5);
@@ -167,6 +167,15 @@ fn controls(segment: &Seg2, plane: &Plane) -> Option<(Vec<Hull>, H)> {
         _ => return None,
     };
     spans.iter().flat_map(Hull::points).all(|p| p.iter().all(|x| x.is_finite()) && p[3] > 0.0).then_some((spans, terms))
+}
+
+/// Where a dash pattern stands at the first point of `piece`, a drawn piece of `segment`: for a
+/// straight segment, the signed distance along the piece from the segment's start, so a line cut
+/// to the view keeps its dashes in place on the line as the view pans; 0 for a curved one, which
+/// starts its dashes where its piece starts.
+pub fn dash_phase(segment: &Seg2, plane: &Plane, piece: &[Vec3]) -> f64 {
+    let (Seg2::Line { a, .. }, [first, second, ..]) = (segment, piece) else { return 0.0 };
+    (*second - *first).normalized().map_or(0.0, |dir| (*first - plane.to_world(*a)).dot(dir))
 }
 
 /// Samples one exact segment to a conservative 0.5 physical-pixel control-hull

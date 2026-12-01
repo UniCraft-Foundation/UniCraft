@@ -371,9 +371,7 @@ impl Layout {
             }
         }
         items.push(Placement { id: "separator:2".into(), zone: Zone::Start, shown: true });
-        for id in
-            ["ws:SolidCraft", "ws:PCBCraft", "ws:FieldCraft", "donate", "discord", "assistant", "search", "settings", "help", "report", "version"]
-        {
+        for id in ["donate", "discord", "assistant", "search", "settings", "help", "report", "version"] {
             items.push(Placement { id: id.into(), zone: Zone::End, shown: true });
         }
         Self { items }

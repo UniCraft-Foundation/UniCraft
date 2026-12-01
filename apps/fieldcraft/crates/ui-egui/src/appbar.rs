@@ -12,6 +12,8 @@
 //! leaves for an offer pill). The document tab is the kit's tab strip holding the window's one
 //! model, where SolidCraft's tabs start.
 
+#![allow(dead_code, unused_variables)]
+
 use egui::{Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::json;
 use solidcraft_ui_kit::app_bar::{self, BarAction, BarButton};
@@ -219,7 +221,10 @@ fn bar(app: &mut ModelApp, ui: &mut egui::Ui, r: Rect, content: Rect) {
             }
         }
         match action {
-            BarAction::Home => app.open_start(),
+            BarAction::Home => {
+                app.requested_home_open = true;
+                app.open_start();
+            }
             BarAction::File { .. } => {
                 app.ui.palette = false;
                 app.toggle_menu("file");
@@ -234,7 +239,10 @@ fn bar(app: &mut ModelApp, ui: &mut egui::Ui, r: Rect, content: Rect) {
                 "redo" => {
                     let _ = app.run("edit.redo", json!({}));
                 }
-                "settings" => app.open_settings(),
+                "settings" => {
+                    app.requested_settings_open = true;
+                    app.open_settings();
+                }
                 other => log::warn!("unhandled app bar button action: {other}"),
             },
             BarAction::Help { .. } => app.toggle_menu("help"),

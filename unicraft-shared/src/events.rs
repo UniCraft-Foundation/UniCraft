@@ -20,8 +20,8 @@ pub enum WorkspaceType {
 impl WorkspaceType {
     pub const ALL: [WorkspaceType; 6] = [
         WorkspaceType::MCAD,
-        WorkspaceType::ECAD,
         WorkspaceType::SIM,
+        WorkspaceType::ECAD,
         WorkspaceType::CAM,
         WorkspaceType::Data,
         WorkspaceType::TREE,
@@ -33,7 +33,7 @@ impl WorkspaceType {
             WorkspaceType::ECAD => "ECAD",
             WorkspaceType::SIM => "SIM",
             WorkspaceType::CAM => "CAM",
-            WorkspaceType::Data => "Data",
+            WorkspaceType::Data => "DATA",
             WorkspaceType::TREE => "TREE",
         }
     }

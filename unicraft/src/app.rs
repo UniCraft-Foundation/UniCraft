@@ -51,6 +51,7 @@ pub struct UniCraftApp {
     pub switcher: TopRightSwitcher,
     pub onboarding: OnboardingModal,
     pub settings: SettingsModal,
+    pub home: crate::home::UniCraftHomePage,
     pub assistant: SharedAssistantPanel,
     #[allow(dead_code)]
     pub window_mgr: crate::window_manager::WindowManager,
@@ -116,6 +117,7 @@ impl UniCraftApp {
             switcher: TopRightSwitcher::new(),
             onboarding: OnboardingModal::new(&config),
             settings: SettingsModal::new(),
+            home: crate::home::UniCraftHomePage::new(),
             assistant: SharedAssistantPanel::new(),
             window_mgr,
             solidcraft,
@@ -390,6 +392,33 @@ impl eframe::App for UniCraftApp {
             self.settings.ui(&ctx, &mut self.config);
         }
 
+        if self.home.open {
+            if let Some(home_act) = self.home.ui(ui, &mut self.config) {
+                match home_act {
+                    crate::home::HomePageAction::SwitchWorkspace(ws)
+                    | crate::home::HomePageAction::NewDocument(ws) => {
+                        self.lifecycle.switch_to(ws);
+                        self.ensure_workspace_initialized(&ctx, ws);
+                        self.home.open = false;
+                    }
+                    crate::home::HomePageAction::OpenRecentFile(item) => {
+                        self.lifecycle.switch_to(item.workspace);
+                        self.ensure_workspace_initialized(&ctx, item.workspace);
+                        self.home.open = false;
+                    }
+                    crate::home::HomePageAction::OpenSample(sample) => {
+                        self.lifecycle.switch_to(sample.workspace);
+                        self.ensure_workspace_initialized(&ctx, sample.workspace);
+                        self.home.open = false;
+                    }
+                    crate::home::HomePageAction::OpenNativeFile | crate::home::HomePageAction::ImportFile => {
+                        self.home.open = false;
+                    }
+                }
+            }
+            return;
+        }
+
         // Floating Shared AI Assistant window if open
         self.assistant.ui(&ctx, active_ws);
 
@@ -419,13 +448,22 @@ impl eframe::App for UniCraftApp {
                         format!("{doc_name} — MCAD — UniCraft")
                     };
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+                    if solve.requested_settings_open {
+                        solve.requested_settings_open = false;
+                        solve.prefs_window.shell.open = false;
+                        self.settings.open = true;
+                    }
+                    if solve.requested_home_open {
+                        solve.requested_home_open = false;
+                        self.home.open = true;
+                    }
                     if let Some(target) = solve.requested_workspace_switch.take() {
                         pending_switch = Some(target);
                     }
                     solidcraft_ui_egui::view_windows::show(solve, &ctx, frame.wgpu_render_state());
                     solve.retain_view_pictures(frame.wgpu_render_state());
                 } else {
-                    egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
+                    egui::Panel::top("unicraft_fallback_topbar").exact_size(38.0).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("UniCraft MCAD");
                             ui.with_layout(
@@ -448,11 +486,19 @@ impl eframe::App for UniCraftApp {
             WorkspaceType::ECAD => {
                 if let Some(pcb) = &mut self.pcbcraft {
                     pcb.ui(ui, frame);
+                    if pcb.requested_settings_open {
+                        pcb.requested_settings_open = false;
+                        self.settings.open = true;
+                    }
+                    if pcb.requested_home_open {
+                        pcb.requested_home_open = false;
+                        self.home.open = true;
+                    }
                     if let Some(target) = pcb.requested_workspace_switch.take() {
                         pending_switch = Some(target);
                     }
                 } else {
-                    egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
+                    egui::Panel::top("unicraft_fallback_topbar").exact_size(38.0).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("UniCraft ECAD");
                             ui.with_layout(
@@ -483,11 +529,19 @@ impl eframe::App for UniCraftApp {
                         format!("{doc_name} — SIM — UniCraft")
                     };
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+                    if model.requested_settings_open {
+                        model.requested_settings_open = false;
+                        self.settings.open = true;
+                    }
+                    if model.requested_home_open {
+                        model.requested_home_open = false;
+                        self.home.open = true;
+                    }
                     if let Some(target) = model.requested_workspace_switch.take() {
                         pending_switch = Some(target);
                     }
                 } else {
-                    egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
+                    egui::Panel::top("unicraft_fallback_topbar").exact_size(38.0).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("UniCraft SIM");
                             ui.with_layout(

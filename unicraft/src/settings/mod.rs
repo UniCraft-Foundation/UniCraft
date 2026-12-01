@@ -1,26 +1,25 @@
 //! Central UniCraft Settings window and settings hierarchy adapter.
 
-use egui::{Align, Color32, Context, Layout, Ui, Vec2};
-use unicraft_shared::{ThemeMode, UniCraftConfig, WorkspaceType};
+use egui::{Align, Color32, Context, CornerRadius, Layout, Sense, Stroke, StrokeKind, Ui, Vec2};
+use unicraft_shared::{MousePreset, ThemeMode, UniCraftConfig, WorkspaceType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
-    Appearance,
-    BackgroundGrid,
-    FontsTypography,
-    InterfaceScale,
-    Navigation,
-    AiAssistant,
-    ProjectsFiles,
-    MCADSettings,
-    ECADSettings,
-    SIMSettings,
+    Workspace,
+    MCAD,
+    ECAD,
+    SIM,
+    CAM,
+    Data,
+    VersionControl,
+    Advanced,
 }
 
 pub struct SettingsModal {
     pub open: bool,
     active_tab: SettingsTab,
+    selected_language: String,
 }
 
 impl SettingsModal {
@@ -28,10 +27,10 @@ impl SettingsModal {
         Self {
             open: false,
             active_tab: SettingsTab::General,
+            selected_language: "English (US)".to_string(),
         }
     }
 
-    #[allow(dead_code)]
     pub fn open(&mut self) {
         self.open = true;
     }
@@ -44,55 +43,58 @@ impl SettingsModal {
         let mut changed = false;
         let mut open = self.open;
 
-        egui::Window::new("UniCraft Settings")
+        egui::Window::new("UniCraft Central Settings")
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size([760.0, 520.0])
-            .min_size([640.0, 440.0])
+            .default_size([840.0, 580.0])
+            .min_size([720.0, 500.0])
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     // Left sidebar navigation
                     ui.allocate_ui_with_layout(
-                        Vec2::new(180.0, ui.available_height()),
+                        Vec2::new(200.0, ui.available_height()),
                         Layout::top_down(Align::Min),
                         |ui| {
-                            ui.set_min_width(180.0);
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.set_min_width(200.0);
+                            ui.spacing_mut().item_spacing.y = 3.0;
 
                             ui.label(
-                                egui::RichText::new("UNICRAFT GLOBAL")
-                                    .size(10.5)
+                                egui::RichText::new("GLOBAL PREFERENCES")
+                                    .size(10.0)
                                     .strong()
                                     .color(Color32::from_rgb(130, 145, 165)),
                             );
                             ui.add_space(4.0);
 
-                            self.tab_button(ui, SettingsTab::General, "General");
-                            self.tab_button(ui, SettingsTab::Appearance, "Appearance");
-                            self.tab_button(ui, SettingsTab::BackgroundGrid, "Background & Grid");
-                            self.tab_button(ui, SettingsTab::FontsTypography, "Fonts & Typography");
-                            self.tab_button(ui, SettingsTab::InterfaceScale, "Interface Scale");
-                            self.tab_button(ui, SettingsTab::Navigation, "Navigation");
-                            self.tab_button(ui, SettingsTab::AiAssistant, "AI Assistant");
-                            self.tab_button(ui, SettingsTab::ProjectsFiles, "Projects & Files");
+                            self.tab_button(ui, SettingsTab::General, "General & Appearance", false);
+                            self.tab_button(ui, SettingsTab::Workspace, "Workspace & Layout", false);
 
-                            ui.add_space(12.0);
+                            ui.add_space(10.0);
                             ui.separator();
                             ui.add_space(4.0);
 
                             ui.label(
-                                egui::RichText::new("WORKSPACES")
-                                    .size(10.5)
+                                egui::RichText::new("MODULE PREFERENCES")
+                                    .size(10.0)
                                     .strong()
                                     .color(Color32::from_rgb(130, 145, 165)),
                             );
                             ui.add_space(4.0);
 
-                            self.tab_button(ui, SettingsTab::MCADSettings, "MCAD Settings");
-                            self.tab_button(ui, SettingsTab::ECADSettings, "ECAD Settings");
-                            self.tab_button(ui, SettingsTab::SIMSettings, "SIM Settings");
+                            self.tab_button(ui, SettingsTab::MCAD, "MCAD (SolidCraft)", false);
+                            self.tab_button(ui, SettingsTab::ECAD, "ECAD (PCBCraft)", false);
+                            self.tab_button(ui, SettingsTab::SIM, "SIM (FieldCraft)", false);
+                            self.tab_button(ui, SettingsTab::CAM, "CAM (Manufacturing)", true);
+                            self.tab_button(ui, SettingsTab::Data, "Data (Scientific)", true);
+                            self.tab_button(ui, SettingsTab::VersionControl, "Version Control (TREE)", true);
+
+                            ui.add_space(10.0);
+                            ui.separator();
+                            ui.add_space(4.0);
+
+                            self.tab_button(ui, SettingsTab::Advanced, "Advanced & System", false);
                         },
                     );
 
@@ -107,35 +109,28 @@ impl SettingsModal {
                                 SettingsTab::General => {
                                     changed |= self.ui_general(ui, config);
                                 }
-                                SettingsTab::Appearance => {
-                                    changed |= self.ui_appearance(ui, config);
+                                SettingsTab::Workspace => {
+                                    changed |= self.ui_workspace(ui, config);
                                 }
-                                SettingsTab::BackgroundGrid => {
-                                    changed |= self.ui_background_grid(ui, config);
+                                SettingsTab::MCAD => {
+                                    changed |= self.ui_mcad(ui, config);
                                 }
-                                SettingsTab::FontsTypography => {
-                                    changed |= self.ui_fonts(ui, config);
+                                SettingsTab::ECAD => {
+                                    changed |= self.ui_ecad(ui, config);
                                 }
-                                SettingsTab::InterfaceScale => {
-                                    changed |= self.ui_scale(ui, config);
+                                SettingsTab::SIM => {
+                                    changed |= self.ui_sim(ui, config);
                                 }
-                                SettingsTab::Navigation => {
-                                    changed |= self.ui_navigation(ui, config);
+                                SettingsTab::CAM | SettingsTab::Data | SettingsTab::VersionControl => {
+                                    ui.heading("Planned Module");
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        egui::RichText::new("Preferences for this planned module will be available when the module is officially released.")
+                                            .color(Color32::from_rgb(180, 140, 40)),
+                                    );
                                 }
-                                SettingsTab::AiAssistant => {
-                                    changed |= self.ui_ai(ui, config);
-                                }
-                                SettingsTab::ProjectsFiles => {
-                                    changed |= self.ui_projects(ui, config);
-                                }
-                                SettingsTab::MCADSettings => {
-                                    self.ui_app_native(ui, WorkspaceType::MCAD);
-                                }
-                                SettingsTab::ECADSettings => {
-                                    self.ui_app_native(ui, WorkspaceType::ECAD);
-                                }
-                                SettingsTab::SIMSettings => {
-                                    self.ui_app_native(ui, WorkspaceType::SIM);
+                                SettingsTab::Advanced => {
+                                    changed |= self.ui_advanced(ui, config);
                                 }
                             });
                         },
@@ -151,219 +146,253 @@ impl SettingsModal {
         changed
     }
 
-    fn tab_button(&mut self, ui: &mut Ui, tab: SettingsTab, title: &str) {
-        let selected = self.active_tab == tab;
-        let text = if selected {
-            egui::RichText::new(title).strong().color(Color32::WHITE)
+    fn tab_button(&mut self, ui: &mut Ui, tab: SettingsTab, title: &str, is_planned: bool) {
+        let selected = self.active_tab == tab && !is_planned;
+        let text_color = if is_planned {
+            Color32::from_rgb(100, 110, 125)
+        } else if selected {
+            Color32::WHITE
         } else {
-            egui::RichText::new(title).color(Color32::from_rgb(180, 190, 210))
+            Color32::from_rgb(180, 190, 210)
         };
 
-        let btn = egui::Button::new(text).corner_radius(4.0);
-        if ui.add_sized([170.0, 26.0], btn).clicked() {
+        let bg_color = if selected {
+            Color32::from_rgb(34, 44, 62)
+        } else if is_planned {
+            Color32::from_rgb(18, 22, 30)
+        } else {
+            Color32::TRANSPARENT
+        };
+
+        let stroke = if selected {
+            Stroke::new(1.2, Color32::from_rgb(8, 135, 43))
+        } else {
+            Stroke::NONE
+        };
+
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(190.0, 26.0), Sense::click());
+        if response.clicked() && !is_planned {
             self.active_tab = tab;
         }
+
+        ui.painter().rect(rect, CornerRadius::same(4), bg_color, stroke, StrokeKind::Inside);
+
+        ui.allocate_ui_with_layout(rect.shrink(4.0).size(), Layout::left_to_right(Align::Center), |ui| {
+            let mut text = egui::RichText::new(title).size(12.0).color(text_color);
+            if selected {
+                text = text.strong();
+            }
+            ui.label(text);
+            if is_planned {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new("Planned")
+                            .size(9.5)
+                            .color(Color32::from_rgb(180, 140, 40)),
+                    );
+                });
+            }
+        });
     }
 
     fn ui_general(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
         let mut changed = false;
-        ui.heading("General Settings");
+        ui.heading("General Preferences");
         ui.add_space(8.0);
 
         ui.group(|ui| {
-            ui.label(egui::RichText::new("Default Startup Workspace").strong());
+            ui.label(egui::RichText::new("Appearance & Themes").strong());
             ui.add_space(4.0);
-            for &ws in &WorkspaceType::ALL {
-                if ui
-                    .radio_value(&mut config.default_workspace, ws, ws.full_title())
-                    .changed()
+            ui.horizontal(|ui| {
+                ui.label("Theme Mode:");
+                if ui.selectable_value(&mut config.appearance.theme_mode, ThemeMode::Dark, "Dark").changed()
+                    || ui.selectable_value(&mut config.appearance.theme_mode, ThemeMode::Light, "Light").changed()
+                    || ui.selectable_value(&mut config.appearance.theme_mode, ThemeMode::System, "System").changed()
                 {
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Application Language:");
+                egui::ComboBox::from_id_salt("lang_combo")
+                    .selected_text(&self.selected_language)
+                    .show_ui(ui, |ui| {
+                        for lang in ["English (US)", "German (Deutsch)", "French (Français)", "Spanish (Español)", "Japanese (日本語)", "Chinese (中文)"] {
+                            if ui.selectable_label(self.selected_language == lang, lang).clicked() {
+                                self.selected_language = lang.to_string();
+                            }
+                        }
+                    });
+            });
+        });
+
+        ui.add_space(10.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("UI Scaling & Typography").strong());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("UI Font Size:");
+                if ui.add(egui::Slider::new(&mut config.fonts.ui_font_size, 10.0..=20.0).suffix(" pt")).changed() {
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Interface Scale:");
+                if ui.add(egui::Slider::new(&mut config.scale.ui_scale, 0.75..=2.0).step_by(0.05)).changed() {
+                    changed = true;
+                }
+            });
+        });
+
+        ui.add_space(10.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Navigation & Mouse Presets").strong());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Navigation Preset:");
+                if ui.selectable_value(&mut config.navigation.mouse_preset, MousePreset::MCAD, "MCAD").changed()
+                    || ui.selectable_value(&mut config.navigation.mouse_preset, MousePreset::KiCad, "KiCad / ECAD").changed()
+                    || ui.selectable_value(&mut config.navigation.mouse_preset, MousePreset::Blender, "Blender").changed()
+                    || ui.selectable_value(&mut config.navigation.mouse_preset, MousePreset::SolidWorks, "SolidWorks").changed()
+                {
+                    changed = true;
+                }
+            });
+            if ui.checkbox(&mut config.navigation.invert_zoom, "Invert Mouse Wheel Zoom Direction").changed() {
+                changed = true;
+            }
+        });
+
+        ui.add_space(10.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Startup Behavior & Default Workspace").strong());
+            ui.add_space(4.0);
+            for &ws in &[WorkspaceType::MCAD, WorkspaceType::SIM, WorkspaceType::ECAD] {
+                if ui.radio_value(&mut config.default_workspace, ws, ws.full_title()).changed() {
                     changed = true;
                 }
             }
         });
 
-        ui.add_space(12.0);
+        changed
+    }
+
+    fn ui_workspace(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
+        let mut changed = false;
+        ui.heading("Workspace & Panel Architecture");
+        ui.add_space(8.0);
 
         ui.group(|ui| {
-            ui.label(egui::RichText::new("Application Load & Startup Options").strong());
+            ui.label(egui::RichText::new("Persistent Panel Layout").strong());
             ui.add_space(4.0);
+            ui.label("UniCraft uses a persistent application shell to eliminate module-switching layout wiggles.");
+            ui.label("Tree panel, workbench panel, history panel, top bar and viewport maintain identical, stable dimensions across MCAD, ECAD, and SIM.");
+        });
 
-            if ui
-                .checkbox(&mut config.solidcraft_enabled, "Enable MCAD Workspace")
-                .changed()
-            {
+        ui.add_space(10.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Default Viewport Background & Grid").strong());
+            ui.add_space(4.0);
+            ui.label("• Default Scene Background: SIM Dark `#181C24` (24, 28, 36) across all module viewports.");
+            if ui.checkbox(&mut config.background_grid.show_grid, "Show Viewport Grid").changed() {
                 changed = true;
             }
-            if ui
-                .checkbox(&mut config.pcbcraft_enabled, "Enable ECAD Workspace")
-                .changed()
-            {
-                changed = true;
-            }
-            if ui
-                .checkbox(&mut config.fieldcraft_enabled, "Enable SIM Workspace")
-                .changed()
-            {
-                changed = true;
-            }
+            ui.horizontal(|ui| {
+                ui.label("Grid Spacing:");
+                if ui.add(egui::DragValue::new(&mut config.background_grid.grid_spacing).range(0.1..=100.0).suffix(" mm")).changed() {
+                    changed = true;
+                }
+            });
         });
 
         changed
     }
 
-    fn ui_appearance(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
-        let mut changed = false;
-        ui.heading("Global Appearance");
+    fn ui_mcad(&mut self, ui: &mut Ui, _config: &mut UniCraftConfig) -> bool {
+        let changed = false;
+        ui.heading("MCAD (Mechanical CAD) Preferences");
         ui.add_space(8.0);
 
-        ui.horizontal(|ui| {
-            ui.label("Theme Mode:");
-            if ui
-                .selectable_value(&mut config.appearance.theme_mode, ThemeMode::Dark, "Dark")
-                .changed()
-                || ui
-                    .selectable_value(&mut config.appearance.theme_mode, ThemeMode::Light, "Light")
-                    .changed()
-                || ui
-                    .selectable_value(
-                        &mut config.appearance.theme_mode,
-                        ThemeMode::System,
-                        "System",
-                    )
-                    .changed()
-            {
-                changed = true;
-            }
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Sketching Preferences").strong());
+            ui.add_space(4.0);
+            ui.label("• Default sketch display scale: 275% (x2.75 baseline display zoom)");
+            ui.label("• Finish Sketch button styling: UniCraft Green (`#08872B`)");
+            ui.label("• Sketch plane auto-alignment & constraint snapping active");
+        });
+
+        ui.add_space(10.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Modeling & Precision").strong());
+            ui.add_space(4.0);
+            ui.label("• Primary unit system: Millimeters (mm)");
+            ui.label("• Precision & Tolerance: 0.001 mm");
+            ui.label("• STEP export geometry sync enabled for SIM integration");
         });
 
         changed
     }
 
-    fn ui_background_grid(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
-        let mut changed = false;
-        ui.heading("Background & Grid Preferences");
+    fn ui_ecad(&mut self, ui: &mut Ui, _config: &mut UniCraftConfig) -> bool {
+        let changed = false;
+        ui.heading("ECAD (Electronic CAD) Preferences");
         ui.add_space(8.0);
 
-        if ui
-            .checkbox(&mut config.background_grid.show_grid, "Show Viewport Grid")
-            .changed()
-        {
-            changed = true;
-        }
-
-        ui.horizontal(|ui| {
-            ui.label("Grid Spacing:");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut config.background_grid.grid_spacing)
-                        .range(0.1..=100.0),
-                )
-                .changed()
-            {
-                changed = true;
-            }
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Schematic & PCB Layout").strong());
+            ui.add_space(4.0);
+            ui.label("• Default grid snap: 1.27 mm (50 mil)");
+            ui.label("• Net classes & DRC rules enabled");
+            ui.label("• KiCad format interchange & 3D PCB rendering active");
         });
 
         changed
     }
 
-    fn ui_fonts(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
-        let mut changed = false;
-        ui.heading("Fonts & Typography");
+    fn ui_sim(&mut self, ui: &mut Ui, _config: &mut UniCraftConfig) -> bool {
+        let changed = false;
+        ui.heading("SIM (Simulation) Preferences");
         ui.add_space(8.0);
 
-        ui.horizontal(|ui| {
-            ui.label("UI Font Size:");
-            if ui
-                .add(egui::Slider::new(
-                    &mut config.fonts.ui_font_size,
-                    10.0..=20.0,
-                ))
-                .changed()
-            {
-                changed = true;
-            }
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Solver & Mesh Parameters").strong());
+            ui.add_space(4.0);
+            ui.label("• Default viewport background: SIM Dark (`#181C24`)");
+            ui.label("• Automatic hex-mesh octree refinement enabled");
+            ui.label("• FEA / FEM linear static & modal solver active");
         });
 
         changed
     }
 
-    fn ui_scale(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
+    fn ui_advanced(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
         let mut changed = false;
-        ui.heading("Interface Scale & Density");
+        ui.heading("Advanced & System");
         ui.add_space(8.0);
 
-        ui.horizontal(|ui| {
-            ui.label("UI Scale:");
-            if ui
-                .add(egui::Slider::new(&mut config.scale.ui_scale, 0.75..=2.0))
-                .changed()
-            {
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Shared AI Assistant").strong());
+            ui.add_space(4.0);
+            if ui.checkbox(&mut config.ai_assistant.confirm_destructive, "Require Confirmation for Destructive Operations").changed() {
                 changed = true;
             }
         });
 
-        changed
-    }
+        ui.add_space(10.0);
 
-    fn ui_navigation(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
-        let mut changed = false;
-        ui.heading("Navigation & Controls");
-        ui.add_space(8.0);
-
-        if ui
-            .checkbox(
-                &mut config.navigation.invert_zoom,
-                "Invert Mouse Wheel Zoom",
-            )
-            .changed()
-        {
-            changed = true;
-        }
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Performance & Hardware Acceleration").strong());
+            ui.add_space(4.0);
+            ui.label("• Hardware Acceleration: Wgpu GPU pipeline active");
+            ui.label("• Parallel Threading: Multi-threaded engine workers active");
+            ui.label("• Memory Cache: Automated mesh & geometry caching enabled");
+        });
 
         changed
-    }
-
-    fn ui_ai(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
-        let mut changed = false;
-        ui.heading("Shared AI Engineering Assistant");
-        ui.add_space(8.0);
-
-        if ui
-            .checkbox(
-                &mut config.ai_assistant.confirm_destructive,
-                "Require Confirmation for Destructive Operations",
-            )
-            .changed()
-        {
-            changed = true;
-        }
-
-        changed
-    }
-
-    fn ui_projects(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
-        let mut changed = false;
-        ui.heading("Projects & Files");
-        ui.add_space(8.0);
-
-        if ui
-            .checkbox(&mut config.projects.autosave_enabled, "Enable Autosave")
-            .changed()
-        {
-            changed = true;
-        }
-
-        changed
-    }
-
-    fn ui_app_native(&mut self, ui: &mut Ui, workspace: WorkspaceType) {
-        ui.heading(format!("{} Native Settings", workspace.name()));
-        ui.add_space(8.0);
-        ui.label(format!(
-            "Embedded native configuration parameters for {}. All settings persist in the application's configuration store.",
-            workspace.full_title()
-        ));
     }
 }

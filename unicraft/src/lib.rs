@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod assistant;
+pub mod home;
 pub mod navigation;
 pub mod onboarding;
 pub mod project_manager;

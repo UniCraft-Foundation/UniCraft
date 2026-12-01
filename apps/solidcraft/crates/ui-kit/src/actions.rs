@@ -26,7 +26,7 @@ fn pointer_on_hover(ui: &Ui, response: &Response) {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonTone {
     Normal,
     Primary,
@@ -34,6 +34,7 @@ enum ButtonTone {
     DangerOutlined,
     Selected,
     Ghost,
+    FinishSketch,
 }
 
 struct ButtonAppearance {
@@ -56,13 +57,29 @@ fn button_appearance(ui: &Ui, response: Option<&Response>, tone: ButtonTone) -> 
         });
     let bevel = t.borders.bevel.is_some();
     let accented = matches!(tone, ButtonTone::Danger) || (!bevel && matches!(tone, ButtonTone::Primary | ButtonTone::Selected));
+
+    if tone == ButtonTone::FinishSketch {
+        let fill = if !enabled {
+            egui::Color32::from_rgb(40, 70, 50)
+        } else if pressed {
+            egui::Color32::from_rgb(5, 92, 29) // #055C1D
+        } else if hovered {
+            egui::Color32::from_rgb(10, 163, 53) // #0AA335
+        } else {
+            egui::Color32::from_rgb(8, 135, 43) // #08872B
+        };
+        let ink = if enabled { egui::Color32::WHITE } else { egui::Color32::from_rgb(180, 200, 185) };
+        let stroke = t.control_border_stroke(fill);
+        return ButtonAppearance { fill, ink, stroke };
+    }
+
     let (mut fill, mut ink) = match tone {
         ButtonTone::Primary | ButtonTone::Selected if bevel => (t.control_fill, t.form_ink),
         ButtonTone::Primary => (t.form_primary_fill, t.on_accent),
         ButtonTone::Danger => (t.form_error, t.on_accent),
         ButtonTone::DangerOutlined => (t.control_fill, t.form_error),
         ButtonTone::Selected => selected_button_palette(&t),
-        ButtonTone::Normal | ButtonTone::Ghost => (t.control_fill, t.form_ink),
+        ButtonTone::Normal | ButtonTone::Ghost | ButtonTone::FinishSketch => (t.control_fill, t.form_ink),
     };
     if enabled {
         if accented {
@@ -530,7 +547,9 @@ fn action_button(ui: &mut Ui, label: &str, kind: Action, look: &ActionLook, padd
         _ => "dialog:cancel",
     };
     solidcraft_ui_registry::publish_target(key, response.rect);
-    solidcraft_ui_registry::publish_handle(&format!("dialog:{label}"), response.rect.center());
+    // OK keeps its script handle when a window with Apply calls it Done.
+    let handle = if kind == Action::Ok && label == solidcraft_ui_text::tr("ui.dialog_done") { "OK" } else { label };
+    solidcraft_ui_registry::publish_handle(&format!("dialog:{handle}"), response.rect.center());
     response
 }
 
@@ -829,10 +848,15 @@ pub fn primary_button(ui: &mut Ui, label: &str) -> Response {
 pub fn wide_primary_button(ui: &mut Ui, label: &str) -> Response {
     let t = Tokens::get();
     let text = RichText::new(solidcraft_ui_text::tr_label(label)).size(t.font_label);
+    let tone = if label.contains("Finish Sketch") || label.contains("finish_sketch") {
+        ButtonTone::FinishSketch
+    } else {
+        ButtonTone::Primary
+    };
     let response = egui::Frame::NONE
         .inner_margin(egui::Margin::symmetric(t.space_10 as i8, t.space_6 as i8))
         .show(ui, |ui| {
-            let button = styled_button(ui, text.bold_face().into(), ButtonTone::Primary).corner_radius(t.control_radius);
+            let button = styled_button(ui, text.bold_face().into(), tone).corner_radius(t.control_radius);
             ui.add_sized(vec2(dimension(ui.available_width()), t.form_button_height), button)
         })
         .inner;
@@ -853,7 +877,7 @@ pub fn wide_secondary_and_primary(ui: &mut Ui, secondary: &str, primary: &str) -
                 let size = vec2(dimension((ui.available_width() - t.space_6) / 2.0), t.form_button_height);
                 let add = |ui: &mut Ui, label: &str, tone: ButtonTone| {
                     let mut text = RichText::new(solidcraft_ui_text::tr_label(label)).size(t.font_label);
-                    if matches!(tone, ButtonTone::Primary) {
+                    if matches!(tone, ButtonTone::Primary | ButtonTone::FinishSketch) {
                         text = text.bold_face();
                     }
                     let response = ui.add_sized(size, styled_button(ui, text.into(), tone).corner_radius(t.control_radius));
@@ -862,7 +886,12 @@ pub fn wide_secondary_and_primary(ui: &mut Ui, secondary: &str, primary: &str) -
                     response
                 };
                 let secondary = add(ui, secondary, ButtonTone::Normal);
-                let primary = add(ui, primary, ButtonTone::Primary);
+                let primary_tone = if primary.contains("Finish") || primary.contains("finish") {
+                    ButtonTone::FinishSketch
+                } else {
+                    ButtonTone::Primary
+                };
+                let primary = add(ui, primary, primary_tone);
                 (secondary, primary)
             })
             .inner

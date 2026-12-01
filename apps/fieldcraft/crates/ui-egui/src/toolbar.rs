@@ -369,7 +369,7 @@ fn workspace_switcher(app: &mut ModelApp, ui: &mut egui::Ui, ws: Rect) {
         handle_target: "ribbon:workspace",
     };
     app.place("workspace_switcher", ws);
-    if app_bar::switcher(ui, &switcher, ws) {
+    if app_bar::switcher(ui, &switcher, ws).picked {
         app.toggle_menu("workspace");
     }
     workspace_menu(app, ui, ws);

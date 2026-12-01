@@ -32,7 +32,7 @@ pub fn get_or_load_icon_texture(
     workspace: WorkspaceType,
 ) -> Option<egui::TextureHandle> {
     let texture_key = format!("unicraft_icon_{:?}", workspace);
-    let id = egui::Id::new(&texture_key);
+    let id = egui::Id::unique(&texture_key);
 
     let cached = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id));
     if let Some(handle) = cached {
@@ -165,6 +165,97 @@ pub fn draw_workspace_icon(ui: &mut Ui, workspace: WorkspaceType, rect: Rect, ac
     }
 }
 
+pub fn render_module_switcher(
+    ui: &mut egui::Ui,
+    active_ws: WorkspaceType,
+) -> Option<WorkspaceType> {
+    let mut new_selection = None;
+    let icon_size = 18.0;
+    let font = egui::FontId::proportional(12.0);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+
+        for &ws in &WorkspaceType::ALL {
+            let is_active = ws == active_ws;
+            let is_planned = ws.is_planned();
+            let show_text = true;
+
+            let text_w = if show_text {
+                ui.painter()
+                    .layout_no_wrap(ws.name().to_string(), font.clone(), egui::Color32::WHITE)
+                    .size()
+                    .x
+            } else {
+                0.0
+            };
+            let btn_w = if show_text {
+                icon_size + 18.0 + text_w
+            } else {
+                28.0
+            };
+
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(btn_w, 26.0), egui::Sense::click());
+
+            if response.clicked() && !is_active && !is_planned {
+                new_selection = Some(ws);
+            }
+
+            let bg = if is_active {
+                egui::Color32::from_rgb(34, 44, 62)
+            } else if is_planned {
+                if response.hovered() {
+                    egui::Color32::from_rgb(30, 36, 48)
+                } else {
+                    egui::Color32::from_rgb(20, 24, 34)
+                }
+            } else if response.hovered() {
+                egui::Color32::from_rgb(40, 48, 65)
+            } else {
+                egui::Color32::from_rgb(26, 30, 42)
+            };
+
+            let stroke = if is_active {
+                egui::Stroke::new(1.2, egui::Color32::from_rgb(8, 135, 43))
+            } else if is_planned {
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(60, 70, 90))
+            } else {
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(50, 58, 76))
+            };
+
+            ui.painter().rect(rect, egui::CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
+
+            let icon_rect = if show_text {
+                egui::Rect::from_center_size(egui::pos2(rect.min.x + 14.0, rect.center().y), egui::Vec2::splat(icon_size))
+            } else {
+                egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(icon_size))
+            };
+
+            draw_workspace_icon(ui, ws, icon_rect, is_active);
+
+            if show_text {
+                let text_pos = egui::pos2(icon_rect.right() + 4.0, rect.center().y - 6.0);
+                let text_color = if is_active {
+                    egui::Color32::from_rgb(240, 245, 255)
+                } else if is_planned {
+                    egui::Color32::from_rgb(140, 150, 165)
+                } else {
+                    egui::Color32::from_rgb(180, 190, 205)
+                };
+                ui.painter().text(text_pos, egui::Align2::LEFT_TOP, ws.name(), font.clone(), text_color);
+            }
+
+            if is_planned {
+                response.on_hover_text(format!("{}\n{}\nStatus: Planned", ws.full_title(), ws.subtitle()));
+            } else {
+                response.on_hover_text(format!("Switch to {}", ws.full_title()));
+            }
+        }
+    });
+
+    new_selection
+}
+
 pub fn module_switcher_pills(
     active_ws: WorkspaceType,
 ) -> Vec<solidcraft_ui_kit::app_bar::Pill<'static>> {
@@ -183,7 +274,7 @@ pub fn module_switcher_pills(
         };
 
         let stroke = if is_active {
-            Some(egui::Stroke::new(1.2, egui::Color32::from_rgb(0, 162, 232)))
+            Some(egui::Stroke::new(1.2, egui::Color32::from_rgb(8, 135, 43)))
         } else {
             Some(egui::Stroke::new(1.0, egui::Color32::from_rgb(50, 58, 76)))
         };
