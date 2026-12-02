@@ -848,11 +848,7 @@ pub fn primary_button(ui: &mut Ui, label: &str) -> Response {
 pub fn wide_primary_button(ui: &mut Ui, label: &str) -> Response {
     let t = Tokens::get();
     let text = RichText::new(solidcraft_ui_text::tr_label(label)).size(t.font_label);
-    let tone = if label.contains("Finish Sketch") || label.contains("finish_sketch") {
-        ButtonTone::FinishSketch
-    } else {
-        ButtonTone::Primary
-    };
+    let tone = if label.contains("Finish Sketch") || label.contains("finish_sketch") { ButtonTone::FinishSketch } else { ButtonTone::Primary };
     let response = egui::Frame::NONE
         .inner_margin(egui::Margin::symmetric(t.space_10 as i8, t.space_6 as i8))
         .show(ui, |ui| {
@@ -886,11 +882,8 @@ pub fn wide_secondary_and_primary(ui: &mut Ui, secondary: &str, primary: &str) -
                     response
                 };
                 let secondary = add(ui, secondary, ButtonTone::Normal);
-                let primary_tone = if primary.contains("Finish") || primary.contains("finish") {
-                    ButtonTone::FinishSketch
-                } else {
-                    ButtonTone::Primary
-                };
+                let primary_tone =
+                    if primary.contains("Finish") || primary.contains("finish") { ButtonTone::FinishSketch } else { ButtonTone::Primary };
                 let primary = add(ui, primary, primary_tone);
                 (secondary, primary)
             })

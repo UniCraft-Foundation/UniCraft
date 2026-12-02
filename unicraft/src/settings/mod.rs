@@ -14,6 +14,7 @@ pub enum SettingsTab {
     Data,
     VersionControl,
     Advanced,
+    PrivacyTelemetry,
 }
 
 pub struct SettingsModal {
@@ -70,6 +71,7 @@ impl SettingsModal {
 
                             self.tab_button(ui, SettingsTab::General, "General & Appearance", false);
                             self.tab_button(ui, SettingsTab::Workspace, "Workspace & Layout", false);
+                            self.tab_button(ui, SettingsTab::PrivacyTelemetry, "Privacy & Telemetry", false);
 
                             ui.add_space(10.0);
                             ui.separator();
@@ -111,6 +113,9 @@ impl SettingsModal {
                                 }
                                 SettingsTab::Workspace => {
                                     changed |= self.ui_workspace(ui, config);
+                                }
+                                SettingsTab::PrivacyTelemetry => {
+                                    changed |= self.ui_privacy_telemetry(ui, config);
                                 }
                                 SettingsTab::MCAD => {
                                     changed |= self.ui_mcad(ui, config);
@@ -175,24 +180,34 @@ impl SettingsModal {
             self.active_tab = tab;
         }
 
-        ui.painter().rect(rect, CornerRadius::same(4), bg_color, stroke, StrokeKind::Inside);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(4),
+            bg_color,
+            stroke,
+            StrokeKind::Inside,
+        );
 
-        ui.allocate_ui_with_layout(rect.shrink(4.0).size(), Layout::left_to_right(Align::Center), |ui| {
-            let mut text = egui::RichText::new(title).size(12.0).color(text_color);
-            if selected {
-                text = text.strong();
-            }
-            ui.label(text);
-            if is_planned {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new("Planned")
-                            .size(9.5)
-                            .color(Color32::from_rgb(180, 140, 40)),
-                    );
-                });
-            }
-        });
+        ui.allocate_ui_with_layout(
+            rect.shrink(4.0).size(),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                let mut text = egui::RichText::new(title).size(12.0).color(text_color);
+                if selected {
+                    text = text.strong();
+                }
+                ui.label(text);
+                if is_planned {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("Planned")
+                                .size(9.5)
+                                .color(Color32::from_rgb(180, 140, 40)),
+                        );
+                    });
+                }
+            },
+        );
     }
 
     fn ui_general(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
@@ -205,9 +220,23 @@ impl SettingsModal {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("Theme Mode:");
-                if ui.selectable_value(&mut config.appearance.theme_mode, ThemeMode::Dark, "Dark").changed()
-                    || ui.selectable_value(&mut config.appearance.theme_mode, ThemeMode::Light, "Light").changed()
-                    || ui.selectable_value(&mut config.appearance.theme_mode, ThemeMode::System, "System").changed()
+                if ui
+                    .selectable_value(&mut config.appearance.theme_mode, ThemeMode::Dark, "Dark")
+                    .changed()
+                    || ui
+                        .selectable_value(
+                            &mut config.appearance.theme_mode,
+                            ThemeMode::Light,
+                            "Light",
+                        )
+                        .changed()
+                    || ui
+                        .selectable_value(
+                            &mut config.appearance.theme_mode,
+                            ThemeMode::System,
+                            "System",
+                        )
+                        .changed()
                 {
                     changed = true;
                 }
@@ -217,8 +246,18 @@ impl SettingsModal {
                 egui::ComboBox::from_id_salt("lang_combo")
                     .selected_text(&self.selected_language)
                     .show_ui(ui, |ui| {
-                        for lang in ["English (US)", "German (Deutsch)", "French (Français)", "Spanish (Español)", "Japanese (日本語)", "Chinese (中文)"] {
-                            if ui.selectable_label(self.selected_language == lang, lang).clicked() {
+                        for lang in [
+                            "English (US)",
+                            "German (Deutsch)",
+                            "French (Français)",
+                            "Spanish (Español)",
+                            "Japanese (日本語)",
+                            "Chinese (中文)",
+                        ] {
+                            if ui
+                                .selectable_label(self.selected_language == lang, lang)
+                                .clicked()
+                            {
                                 self.selected_language = lang.to_string();
                             }
                         }
@@ -233,13 +272,22 @@ impl SettingsModal {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("UI Font Size:");
-                if ui.add(egui::Slider::new(&mut config.fonts.ui_font_size, 10.0..=20.0).suffix(" pt")).changed() {
+                if ui
+                    .add(
+                        egui::Slider::new(&mut config.fonts.ui_font_size, 10.0..=20.0)
+                            .suffix(" pt"),
+                    )
+                    .changed()
+                {
                     changed = true;
                 }
             });
             ui.horizontal(|ui| {
                 ui.label("Interface Scale:");
-                if ui.add(egui::Slider::new(&mut config.scale.ui_scale, 0.75..=2.0).step_by(0.05)).changed() {
+                if ui
+                    .add(egui::Slider::new(&mut config.scale.ui_scale, 0.75..=2.0).step_by(0.05))
+                    .changed()
+                {
                     changed = true;
                 }
             });
@@ -252,15 +300,45 @@ impl SettingsModal {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("Navigation Preset:");
-                if ui.selectable_value(&mut config.navigation.mouse_preset, MousePreset::MCAD, "MCAD").changed()
-                    || ui.selectable_value(&mut config.navigation.mouse_preset, MousePreset::KiCad, "KiCad / ECAD").changed()
-                    || ui.selectable_value(&mut config.navigation.mouse_preset, MousePreset::Blender, "Blender").changed()
-                    || ui.selectable_value(&mut config.navigation.mouse_preset, MousePreset::SolidWorks, "SolidWorks").changed()
+                if ui
+                    .selectable_value(
+                        &mut config.navigation.mouse_preset,
+                        MousePreset::MCAD,
+                        "MCAD",
+                    )
+                    .changed()
+                    || ui
+                        .selectable_value(
+                            &mut config.navigation.mouse_preset,
+                            MousePreset::KiCad,
+                            "KiCad / ECAD",
+                        )
+                        .changed()
+                    || ui
+                        .selectable_value(
+                            &mut config.navigation.mouse_preset,
+                            MousePreset::Blender,
+                            "Blender",
+                        )
+                        .changed()
+                    || ui
+                        .selectable_value(
+                            &mut config.navigation.mouse_preset,
+                            MousePreset::SolidWorks,
+                            "SolidWorks",
+                        )
+                        .changed()
                 {
                     changed = true;
                 }
             });
-            if ui.checkbox(&mut config.navigation.invert_zoom, "Invert Mouse Wheel Zoom Direction").changed() {
+            if ui
+                .checkbox(
+                    &mut config.navigation.invert_zoom,
+                    "Invert Mouse Wheel Zoom Direction",
+                )
+                .changed()
+            {
                 changed = true;
             }
         });
@@ -271,7 +349,10 @@ impl SettingsModal {
             ui.label(egui::RichText::new("Startup Behavior & Default Workspace").strong());
             ui.add_space(4.0);
             for &ws in &[WorkspaceType::MCAD, WorkspaceType::SIM, WorkspaceType::ECAD] {
-                if ui.radio_value(&mut config.default_workspace, ws, ws.full_title()).changed() {
+                if ui
+                    .radio_value(&mut config.default_workspace, ws, ws.full_title())
+                    .changed()
+                {
                     changed = true;
                 }
             }
@@ -378,7 +459,13 @@ impl SettingsModal {
         ui.group(|ui| {
             ui.label(egui::RichText::new("Shared AI Assistant").strong());
             ui.add_space(4.0);
-            if ui.checkbox(&mut config.ai_assistant.confirm_destructive, "Require Confirmation for Destructive Operations").changed() {
+            if ui
+                .checkbox(
+                    &mut config.ai_assistant.confirm_destructive,
+                    "Require Confirmation for Destructive Operations",
+                )
+                .changed()
+            {
                 changed = true;
             }
         });
@@ -391,6 +478,118 @@ impl SettingsModal {
             ui.label("• Hardware Acceleration: Wgpu GPU pipeline active");
             ui.label("• Parallel Threading: Multi-threaded engine workers active");
             ui.label("• Memory Cache: Automated mesh & geometry caching enabled");
+        });
+
+        changed
+    }
+
+    fn ui_privacy_telemetry(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> bool {
+        let mut changed = false;
+        ui.heading("Privacy & Telemetry Controls");
+        ui.add_space(8.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Telemetry Status").strong());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Status:");
+                if ui
+                    .selectable_value(
+                        &mut config.telemetry.consent_status,
+                        unicraft_shared::ConsentStatus::Enabled,
+                        "Enabled",
+                    )
+                    .changed()
+                    || ui
+                        .selectable_value(
+                            &mut config.telemetry.consent_status,
+                            unicraft_shared::ConsentStatus::Disabled,
+                            "Disabled",
+                        )
+                        .changed()
+                    || ui
+                        .selectable_value(
+                            &mut config.telemetry.consent_status,
+                            unicraft_shared::ConsentStatus::Custom,
+                            "Custom",
+                        )
+                        .changed()
+                {
+                    unicraft_shared::update_consent(&config.telemetry);
+                    changed = true;
+                }
+            });
+        });
+
+        ui.add_space(10.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Collected Data Categories").strong());
+            ui.add_space(4.0);
+            if ui
+                .checkbox(
+                    &mut config.telemetry.consent_categories.usage_analytics,
+                    "Anonymous Feature & Module Usage Analytics",
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .checkbox(
+                    &mut config.telemetry.consent_categories.performance_metrics,
+                    "Application Performance & Latency Buckets",
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .checkbox(
+                    &mut config.telemetry.consent_categories.crash_reports,
+                    "Sanitized Crash & Exception Reports",
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .checkbox(
+                    &mut config.telemetry.consent_categories.locale_info,
+                    "Country & Language Localization Preferences",
+                )
+                .changed()
+            {
+                changed = true;
+            }
+        });
+
+        ui.add_space(10.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Installation Identifier").strong());
+            ui.add_space(4.0);
+            ui.label(format!(
+                "Installation ID: {}",
+                config.telemetry.installation_id
+            ));
+            ui.add_space(4.0);
+            if ui.button("Reset / Rotate Installation ID").clicked() {
+                config.telemetry.installation_id = unicraft_shared::generate_installation_uuid();
+                unicraft_shared::update_consent(&config.telemetry);
+                changed = true;
+            }
+        });
+
+        ui.add_space(10.0);
+
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Privacy Principles & Commitments").strong());
+            ui.add_space(4.0);
+            ui.label("• Zero CAD / PCB / Simulation geometry collection.");
+            ui.label("• Zero file path or project name logging.");
+            ui.label("• Strict server-side and client-side metadata allowlists.");
+            ui.label("• Raw IP addresses are discarded at Edge boundary.");
         });
 
         changed

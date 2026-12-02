@@ -268,8 +268,8 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             let bar = app_bar::AppBar {
                 items: Some(&preview_layout),
                 quick_ids: &quick_ids,
-                mark: &|painter, at| solidcraft_look::glyphs::brand_mark(painter, at),
-                name: "SolidCraft",
+                mark: &|painter, at| app_bar::paint_unicraft_mark(painter, at),
+                name: "MCAD",
                 leading: crate::parts_library::available(app).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
                 home: app_bar::BarButton { id: "home", icon: "home", tip: tr!(app, "ui.start_page"), enabled: idle, narrow: false, wide_only: false },
                 file: tr!(app, "ui.file"),
@@ -291,13 +291,18 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                     },
                     icon_only: app.header.report == ReportButton::Icon,
                 },
-                pills: crate::links::pills(app, true)
-                    .into_iter()
-                    .map(|p| app_bar::Pill { hide_tip: tr!(app, "app_bar.hide_tip"), ink: t.app_bar_text, ..p })
-                    .collect(),
+                pills: {
+                    let mut list = unicraft_shared::icons::module_switcher_pills(unicraft_shared::WorkspaceType::MCAD);
+                    let mut community: Vec<_> = crate::links::pills(app, true)
+                        .into_iter()
+                        .map(|p| app_bar::Pill { hide_tip: tr!(app, "app_bar.hide_tip"), ink: t.app_bar_text, ..p })
+                        .collect();
+                    list.append(&mut community);
+                    list
+                },
                 search: search_in_header(app) && design_shown(app),
                 search_shortcut: palette_shortcut.as_deref(),
-                assistant: crate::agent_chat::app_bar_button_shown(app),
+                assistant: true,
                 version: (app.header.version == VersionPlace::Header).then_some(app_bar::Version { text: &version, url: &url }),
                 handles: APP_BAR_HANDLES,
             };
@@ -380,7 +385,20 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                     }
                     app_bar::BarAction::Report => crate::help::run(app, &ui.ctx().clone(), "report"),
                     app_bar::BarAction::Pill { id } => {
-                        crate::links::run(ui.ctx(), id);
+                        if let Some(ws_str) = id.strip_prefix("ws:") {
+                            let target = match ws_str {
+                                "MCAD" => unicraft_shared::WorkspaceType::MCAD,
+                                "ECAD" => unicraft_shared::WorkspaceType::ECAD,
+                                "SIM" => unicraft_shared::WorkspaceType::SIM,
+                                "CAM" => unicraft_shared::WorkspaceType::CAM,
+                                "Data" => unicraft_shared::WorkspaceType::Data,
+                                "TREE" => unicraft_shared::WorkspaceType::TREE,
+                                _ => unicraft_shared::WorkspaceType::MCAD,
+                            };
+                            app.requested_workspace_switch = Some(target);
+                        } else {
+                            crate::links::run(ui.ctx(), id);
+                        }
                     }
                     app_bar::BarAction::HidePill { id } => {
                         // `run` refuses a pill the organization's policy shows, and says why.

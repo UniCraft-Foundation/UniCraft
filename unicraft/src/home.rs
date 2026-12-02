@@ -1,7 +1,9 @@
 //! Unified UniCraft Home Page implementation.
 //! Provides a central launch, recent files, and sample projects showcase for MCAD, ECAD, SIM, CAM, and Data.
 
-use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{
+    Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+};
 use unicraft_shared::{RecentFileItem, UniCraftConfig, WorkspaceType, draw_workspace_icon};
 
 pub struct UniCraftHomePage {
@@ -64,11 +66,7 @@ impl UniCraftHomePage {
         }
     }
 
-    pub fn ui(
-        &mut self,
-        ui: &mut Ui,
-        config: &mut UniCraftConfig,
-    ) -> Option<HomePageAction> {
+    pub fn ui(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> Option<HomePageAction> {
         if !self.open {
             return None;
         }
@@ -106,7 +104,11 @@ impl UniCraftHomePage {
 
                         self.sidebar_nav_button(ui, HomeSection::Start, "🚀 Start");
                         self.sidebar_nav_button(ui, HomeSection::RecentFiles, "📁 Recent Files");
-                        self.sidebar_nav_button(ui, HomeSection::ModuleSamples, "🎨 Module Samples");
+                        self.sidebar_nav_button(
+                            ui,
+                            HomeSection::ModuleSamples,
+                            "🎨 Module Samples",
+                        );
 
                         ui.add_space(24.0);
                         ui.separator();
@@ -147,22 +149,20 @@ impl UniCraftHomePage {
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
 
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        match self.selected_section {
-                            HomeSection::Start => {
-                                if let Some(act) = self.render_start_section(ui, config) {
-                                    action = Some(act);
-                                }
+                    egui::ScrollArea::vertical().show(ui, |ui| match self.selected_section {
+                        HomeSection::Start => {
+                            if let Some(act) = self.render_start_section(ui, config) {
+                                action = Some(act);
                             }
-                            HomeSection::RecentFiles => {
-                                if let Some(act) = self.render_recents_section(ui, config) {
-                                    action = Some(act);
-                                }
+                        }
+                        HomeSection::RecentFiles => {
+                            if let Some(act) = self.render_recents_section(ui, config) {
+                                action = Some(act);
                             }
-                            HomeSection::ModuleSamples => {
-                                if let Some(act) = self.render_samples_section(ui) {
-                                    action = Some(act);
-                                }
+                        }
+                        HomeSection::ModuleSamples => {
+                            if let Some(act) = self.render_samples_section(ui) {
+                                action = Some(act);
                             }
                         }
                     });
@@ -190,16 +190,18 @@ impl UniCraftHomePage {
             text = text.strong();
         }
 
-        let btn = egui::Button::new(text)
-            .fill(bg_color)
-            .corner_radius(6.0);
+        let btn = egui::Button::new(text).fill(bg_color).corner_radius(6.0);
 
         if ui.add_sized([190.0, 32.0], btn).clicked() {
             self.selected_section = section;
         }
     }
 
-    fn render_start_section(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> Option<HomePageAction> {
+    fn render_start_section(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut UniCraftConfig,
+    ) -> Option<HomePageAction> {
         let mut action = None;
 
         ui.heading(
@@ -220,17 +222,35 @@ impl UniCraftHomePage {
             ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
 
             // New MCAD Document
-            if self.render_action_card(ui, "MCAD Document", WorkspaceType::MCAD, "Parametric 3D Solid & Assembly Design", "Start MCAD") {
+            if self.render_action_card(
+                ui,
+                "MCAD Document",
+                WorkspaceType::MCAD,
+                "Parametric 3D Solid & Assembly Design",
+                "Start MCAD",
+            ) {
                 action = Some(HomePageAction::NewDocument(WorkspaceType::MCAD));
             }
 
             // New ECAD Document
-            if self.render_action_card(ui, "ECAD Document", WorkspaceType::ECAD, "Schematic Capture & PCB Layout", "Start ECAD") {
+            if self.render_action_card(
+                ui,
+                "ECAD Document",
+                WorkspaceType::ECAD,
+                "Schematic Capture & PCB Layout",
+                "Start ECAD",
+            ) {
                 action = Some(HomePageAction::NewDocument(WorkspaceType::ECAD));
             }
 
             // New SIM Document
-            if self.render_action_card(ui, "SIM Model", WorkspaceType::SIM, "Finite Element Simulation & Mesh", "Start SIM") {
+            if self.render_action_card(
+                ui,
+                "SIM Model",
+                WorkspaceType::SIM,
+                "Finite Element Simulation & Mesh",
+                "Start SIM",
+            ) {
                 action = Some(HomePageAction::NewDocument(WorkspaceType::SIM));
             }
         });
@@ -367,7 +387,11 @@ impl UniCraftHomePage {
         clicked
     }
 
-    fn render_recents_section(&mut self, ui: &mut Ui, config: &mut UniCraftConfig) -> Option<HomePageAction> {
+    fn render_recents_section(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut UniCraftConfig,
+    ) -> Option<HomePageAction> {
         ui.heading(
             egui::RichText::new("Recent Engineering Files")
                 .size(22.0)
@@ -395,9 +419,11 @@ impl UniCraftHomePage {
 
         if config.recent_files.is_empty() {
             ui.label(
-                egui::RichText::new("No recent files yet. Open or start a project to build your history.")
-                    .size(12.5)
-                    .color(Color32::from_rgb(130, 145, 165)),
+                egui::RichText::new(
+                    "No recent files yet. Open or start a project to build your history.",
+                )
+                .size(12.5)
+                .color(Color32::from_rgb(130, 145, 165)),
             );
             return None;
         }
@@ -424,36 +450,40 @@ impl UniCraftHomePage {
                 StrokeKind::Inside,
             );
 
-            ui.allocate_ui_with_layout(rect.shrink(8.0).size(), Layout::top_down(Align::Min), |ui| {
-                ui.horizontal(|ui| {
-                    let icon_box = Rect::from_min_size(ui.cursor().min, Vec2::splat(22.0));
-                    draw_workspace_icon(ui, item.workspace, icon_box, true);
-                    ui.add_space(26.0);
+            ui.allocate_ui_with_layout(
+                rect.shrink(8.0).size(),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        let icon_box = Rect::from_min_size(ui.cursor().min, Vec2::splat(22.0));
+                        draw_workspace_icon(ui, item.workspace, icon_box, true);
+                        ui.add_space(26.0);
 
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new(&item.name)
-                                .size(13.0)
-                                .strong()
-                                .color(Color32::WHITE),
-                        );
-                        ui.label(
-                            egui::RichText::new(item.path.to_string_lossy())
-                                .size(10.5)
-                                .color(Color32::from_rgb(130, 145, 165)),
-                        );
-                    });
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new(&item.name)
+                                    .size(13.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.label(
+                                egui::RichText::new(item.path.to_string_lossy())
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(130, 145, 165)),
+                            );
+                        });
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(item.workspace.name())
-                                .size(11.0)
-                                .strong()
-                                .color(Color32::from_rgb(8, 135, 43)),
-                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(item.workspace.name())
+                                    .size(11.0)
+                                    .strong()
+                                    .color(Color32::from_rgb(8, 135, 43)),
+                            );
+                        });
                     });
-                });
-            });
+                },
+            );
 
             ui.add_space(4.0);
         }
@@ -505,60 +535,70 @@ impl UniCraftHomePage {
                     StrokeKind::Inside,
                 );
 
-                ui.allocate_ui_with_layout(rect.shrink(12.0).size(), Layout::top_down(Align::Min), |ui| {
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            let icon_box = Rect::from_min_size(ui.cursor().min, Vec2::splat(22.0));
-                            draw_workspace_icon(ui, sample.workspace, icon_box, !sample.workspace.is_planned());
-                            ui.add_space(26.0);
+                ui.allocate_ui_with_layout(
+                    rect.shrink(12.0).size(),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                let icon_box =
+                                    Rect::from_min_size(ui.cursor().min, Vec2::splat(22.0));
+                                draw_workspace_icon(
+                                    ui,
+                                    sample.workspace,
+                                    icon_box,
+                                    !sample.workspace.is_planned(),
+                                );
+                                ui.add_space(26.0);
+                                ui.label(
+                                    egui::RichText::new(sample.workspace.name())
+                                        .size(11.0)
+                                        .strong()
+                                        .color(if sample.workspace.is_planned() {
+                                            Color32::from_rgb(180, 140, 40)
+                                        } else {
+                                            Color32::from_rgb(8, 135, 43)
+                                        }),
+                                );
+                            });
+                            ui.add_space(8.0);
                             ui.label(
-                                egui::RichText::new(sample.workspace.name())
-                                    .size(11.0)
+                                egui::RichText::new(sample.name)
+                                    .size(14.0)
                                     .strong()
-                                    .color(if sample.workspace.is_planned() {
-                                        Color32::from_rgb(180, 140, 40)
+                                    .color(Color32::WHITE),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(sample.description)
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(140, 155, 175)),
+                            );
+                            ui.add_space(12.0);
+                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                                let btn_label = if sample.workspace.is_planned() {
+                                    "Planned Sample"
+                                } else {
+                                    "Open Sample"
+                                };
+                                let _ = ui.add_sized(
+                                    Vec2::new(ui.available_width(), 26.0),
+                                    egui::Button::new(
+                                        egui::RichText::new(btn_label)
+                                            .size(11.5)
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(if sample.workspace.is_planned() {
+                                        Color32::from_rgb(40, 48, 60)
                                     } else {
                                         Color32::from_rgb(8, 135, 43)
-                                    }),
-                            );
+                                    })
+                                    .corner_radius(4.0),
+                                );
+                            });
                         });
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new(sample.name)
-                                .size(14.0)
-                                .strong()
-                                .color(Color32::WHITE),
-                        );
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(sample.description)
-                                .size(11.0)
-                                .color(Color32::from_rgb(140, 155, 175)),
-                        );
-                        ui.add_space(12.0);
-                        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                            let btn_label = if sample.workspace.is_planned() {
-                                "Planned Sample"
-                            } else {
-                                "Open Sample"
-                            };
-                            let _ = ui.add_sized(
-                                Vec2::new(ui.available_width(), 26.0),
-                                egui::Button::new(
-                                    egui::RichText::new(btn_label)
-                                        .size(11.5)
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(if sample.workspace.is_planned() {
-                                    Color32::from_rgb(40, 48, 60)
-                                } else {
-                                    Color32::from_rgb(8, 135, 43)
-                                })
-                                .corner_radius(4.0),
-                            );
-                        });
-                    });
-                });
+                    },
+                );
             }
         });
 

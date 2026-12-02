@@ -130,7 +130,10 @@ impl SharedAssistantPanel {
                             WorkspaceType::MCAD => handle_solidcraft_query(&user_input),
                             WorkspaceType::ECAD => handle_pcbcraft_query(&user_input),
                             WorkspaceType::SIM => handle_fieldcraft_query(&user_input),
-                            _ => format!("[{} Engine] Planned module query.", active_workspace.name()),
+                            _ => format!(
+                                "[{} Engine] Planned module query.",
+                                active_workspace.name()
+                            ),
                         };
 
                         self.session

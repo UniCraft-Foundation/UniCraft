@@ -111,6 +111,10 @@ impl UniCraftApp {
             None
         };
 
+        unicraft_shared::initialize_telemetry(&config.telemetry);
+        unicraft_shared::track_session_start();
+        unicraft_shared::track_module_opened(config.active_workspace.name());
+
         Self {
             config: config.clone(),
             lifecycle,
@@ -411,7 +415,8 @@ impl eframe::App for UniCraftApp {
                         self.ensure_workspace_initialized(&ctx, sample.workspace);
                         self.home.open = false;
                     }
-                    crate::home::HomePageAction::OpenNativeFile | crate::home::HomePageAction::ImportFile => {
+                    crate::home::HomePageAction::OpenNativeFile
+                    | crate::home::HomePageAction::ImportFile => {
                         self.home.open = false;
                     }
                 }
@@ -431,7 +436,7 @@ impl eframe::App for UniCraftApp {
         match active_ws {
             WorkspaceType::MCAD => {
                 if let Some(solve) = &mut self.solidcraft {
-                    solve.embed_editor = true;
+                    solve.embed_editor = false;
                     if solve.viewport.gpu.is_none()
                         && let Some(rs) = frame.wgpu_render_state()
                     {
@@ -463,21 +468,23 @@ impl eframe::App for UniCraftApp {
                     solidcraft_ui_egui::view_windows::show(solve, &ctx, frame.wgpu_render_state());
                     solve.retain_view_pictures(frame.wgpu_render_state());
                 } else {
-                    egui::Panel::top("unicraft_fallback_topbar").exact_size(38.0).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("UniCraft MCAD");
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if let Some(target) =
-                                        self.switcher.ui(ui, active_ws, &self.config)
-                                    {
-                                        pending_switch = Some(target);
-                                    }
-                                },
-                            );
+                    egui::Panel::top("unicraft_fallback_topbar")
+                        .exact_size(38.0)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("UniCraft MCAD");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if let Some(target) =
+                                            self.switcher.ui(ui, active_ws, &self.config)
+                                        {
+                                            pending_switch = Some(target);
+                                        }
+                                    },
+                                );
+                            });
                         });
-                    });
                     ui.centered_and_justified(|ui| {
                         ui.heading("Initializing MCAD Workspace...");
                     });
@@ -498,21 +505,23 @@ impl eframe::App for UniCraftApp {
                         pending_switch = Some(target);
                     }
                 } else {
-                    egui::Panel::top("unicraft_fallback_topbar").exact_size(38.0).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("UniCraft ECAD");
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if let Some(target) =
-                                        self.switcher.ui(ui, active_ws, &self.config)
-                                    {
-                                        pending_switch = Some(target);
-                                    }
-                                },
-                            );
+                    egui::Panel::top("unicraft_fallback_topbar")
+                        .exact_size(38.0)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("UniCraft ECAD");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if let Some(target) =
+                                            self.switcher.ui(ui, active_ws, &self.config)
+                                        {
+                                            pending_switch = Some(target);
+                                        }
+                                    },
+                                );
+                            });
                         });
-                    });
                     ui.centered_and_justified(|ui| {
                         ui.heading("ECAD Workspace Ready");
                     });
@@ -541,21 +550,23 @@ impl eframe::App for UniCraftApp {
                         pending_switch = Some(target);
                     }
                 } else {
-                    egui::Panel::top("unicraft_fallback_topbar").exact_size(38.0).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("UniCraft SIM");
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if let Some(target) =
-                                        self.switcher.ui(ui, active_ws, &self.config)
-                                    {
-                                        pending_switch = Some(target);
-                                    }
-                                },
-                            );
+                    egui::Panel::top("unicraft_fallback_topbar")
+                        .exact_size(38.0)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("UniCraft SIM");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if let Some(target) =
+                                            self.switcher.ui(ui, active_ws, &self.config)
+                                        {
+                                            pending_switch = Some(target);
+                                        }
+                                    },
+                                );
+                            });
                         });
-                    });
                     ui.centered_and_justified(|ui| {
                         ui.heading("Initializing SIM Workspace...");
                     });
@@ -565,16 +576,11 @@ impl eframe::App for UniCraftApp {
                 egui::Panel::top("unicraft_fallback_topbar").show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(format!("UniCraft {}", ws.name()));
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if let Some(target) =
-                                    self.switcher.ui(ui, active_ws, &self.config)
-                                {
-                                    pending_switch = Some(target);
-                                }
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if let Some(target) = self.switcher.ui(ui, active_ws, &self.config) {
+                                pending_switch = Some(target);
+                            }
+                        });
                     });
                 });
                 ui.centered_and_justified(|ui| {
@@ -595,6 +601,12 @@ impl eframe::App for UniCraftApp {
 
         if let Some(target_ws) = pending_switch {
             if !target_ws.is_planned() {
+                unicraft_shared::track_module_transition(
+                    active_ws.name(),
+                    target_ws.name(),
+                    0,
+                    true,
+                );
                 self.lifecycle.switch_to(target_ws);
                 self.ensure_workspace_initialized(&ctx, target_ws);
                 self.config.active_workspace = target_ws;
@@ -606,7 +618,7 @@ impl eframe::App for UniCraftApp {
 
 fn create_solidcraft_app(rs: Option<&eframe::egui_wgpu::RenderState>) -> SolveApp {
     let mut solve = SolveApp::new(SolidSession::default(), SolidServices::default());
-    solve.embed_editor = true;
+    solve.embed_editor = false;
     solve.home.open = false;
     if let Some(rs) = rs {
         init_solidcraft_gpu(&mut solve, rs);
@@ -651,8 +663,8 @@ mod tests {
     fn test_solidcraft_app_integration_flags() {
         let app = create_solidcraft_app(None);
         assert!(
-            app.embed_editor,
-            "embed_editor must be enabled for UniCraft integration"
+            !app.embed_editor,
+            "embed_editor must be disabled for full app bar rendering"
         );
         assert!(!app.home.open, "home.open initial state must be false");
     }

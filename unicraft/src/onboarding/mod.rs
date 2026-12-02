@@ -156,7 +156,38 @@ impl OnboardingModal {
                     }
                 });
 
-                ui.add_space(24.0);
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                ui.group(|ui| {
+                    ui.label(
+                        egui::RichText::new("ANONYMOUS USAGE & LOCALIZATION TELEMETRY")
+                            .size(11.0)
+                            .strong()
+                            .color(Color32::from_rgb(0, 162, 232)),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("UniCraft collects anonymous usage statistics to help prioritize translations, fix bugs, and optimize performance. No engineering designs, file names, or CAD geometry are ever collected.")
+                            .size(11.0)
+                            .color(Color32::from_rgb(180, 195, 215)),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.selectable_label(config.telemetry.consent_status == unicraft_shared::ConsentStatus::Enabled, "✓ Enable Anonymous Telemetry").clicked() {
+                            config.telemetry.consent_status = unicraft_shared::ConsentStatus::Enabled;
+                        }
+                        if ui.selectable_label(config.telemetry.consent_status == unicraft_shared::ConsentStatus::Disabled, "✕ Disable Telemetry").clicked() {
+                            config.telemetry.consent_status = unicraft_shared::ConsentStatus::Disabled;
+                        }
+                        if ui.selectable_label(config.telemetry.consent_status == unicraft_shared::ConsentStatus::Custom, "⚙ Customize").clicked() {
+                            config.telemetry.consent_status = unicraft_shared::ConsentStatus::Custom;
+                        }
+                    });
+                });
+
+                ui.add_space(16.0);
 
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -177,6 +208,7 @@ impl OnboardingModal {
                             config.first_launch = false;
                             config.default_workspace = self.selected;
                             config.active_workspace = self.selected;
+                            unicraft_shared::initialize_telemetry(&config.telemetry);
                             let _ = config.save();
                             self.open = false;
                             chosen = Some(self.selected);

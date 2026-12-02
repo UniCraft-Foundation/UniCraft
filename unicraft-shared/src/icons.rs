@@ -16,10 +16,8 @@ fn render_svg_to_color_image(svg_str: &str, width: u32, height: u32) -> Option<e
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
     let rwidth = tree.size().width();
     let rheight = tree.size().height();
-    let transform = resvg::tiny_skia::Transform::from_scale(
-        width as f32 / rwidth,
-        height as f32 / rheight,
-    );
+    let transform =
+        resvg::tiny_skia::Transform::from_scale(width as f32 / rwidth, height as f32 / rheight);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [width as usize, height as usize],
@@ -195,7 +193,8 @@ pub fn render_module_switcher(
                 28.0
             };
 
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(btn_w, 26.0), egui::Sense::click());
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(btn_w, 26.0), egui::Sense::click());
 
             if response.clicked() && !is_active && !is_planned {
                 new_selection = Some(ws);
@@ -223,10 +222,19 @@ pub fn render_module_switcher(
                 egui::Stroke::new(1.0, egui::Color32::from_rgb(50, 58, 76))
             };
 
-            ui.painter().rect(rect, egui::CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
+            ui.painter().rect(
+                rect,
+                egui::CornerRadius::same(6),
+                bg,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
 
             let icon_rect = if show_text {
-                egui::Rect::from_center_size(egui::pos2(rect.min.x + 14.0, rect.center().y), egui::Vec2::splat(icon_size))
+                egui::Rect::from_center_size(
+                    egui::pos2(rect.min.x + 14.0, rect.center().y),
+                    egui::Vec2::splat(icon_size),
+                )
             } else {
                 egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(icon_size))
             };
@@ -242,11 +250,21 @@ pub fn render_module_switcher(
                 } else {
                     egui::Color32::from_rgb(180, 190, 205)
                 };
-                ui.painter().text(text_pos, egui::Align2::LEFT_TOP, ws.name(), font.clone(), text_color);
+                ui.painter().text(
+                    text_pos,
+                    egui::Align2::LEFT_TOP,
+                    ws.name(),
+                    font.clone(),
+                    text_color,
+                );
             }
 
             if is_planned {
-                response.on_hover_text(format!("{}\n{}\nStatus: Planned", ws.full_title(), ws.subtitle()));
+                response.on_hover_text(format!(
+                    "{}\n{}\nStatus: Planned",
+                    ws.full_title(),
+                    ws.subtitle()
+                ));
             } else {
                 response.on_hover_text(format!("Switch to {}", ws.full_title()));
             }
@@ -284,9 +302,7 @@ pub fn module_switcher_pills(
             WorkspaceType::ECAD => "Switch to ECAD Workspace",
             WorkspaceType::SIM => "Switch to SIM Workspace",
             WorkspaceType::CAM => "CAM — Computer-Aided Manufacturing (Planned)",
-            WorkspaceType::Data => {
-                "Data — Data Analysis & Scientific Visualization (Planned)"
-            }
+            WorkspaceType::Data => "Data — Data Analysis & Scientific Visualization (Planned)",
             WorkspaceType::TREE => "TREE — Version Control (Planned)",
         };
 

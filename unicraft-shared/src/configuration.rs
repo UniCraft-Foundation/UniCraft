@@ -179,6 +179,74 @@ pub struct RecentFileItem {
     pub last_opened_secs: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConsentStatus {
+    Enabled,
+    Disabled,
+    Custom,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetryCategories {
+    pub usage_analytics: bool,
+    pub performance_metrics: bool,
+    pub crash_reports: bool,
+    pub locale_info: bool,
+}
+
+impl Default for TelemetryCategories {
+    fn default() -> Self {
+        Self {
+            usage_analytics: true,
+            performance_metrics: true,
+            crash_reports: true,
+            locale_info: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetryConfig {
+    pub installation_id: String,
+    pub consent_status: ConsentStatus,
+    pub consent_categories: TelemetryCategories,
+    pub consent_updated_at: u64,
+    pub policy_version: String,
+    pub user_country_override: Option<String>,
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self {
+            installation_id: generate_installation_uuid(),
+            consent_status: ConsentStatus::Enabled,
+            consent_categories: TelemetryCategories::default(),
+            consent_updated_at: 0,
+            policy_version: "1.0.0".to_string(),
+            user_country_override: None,
+        }
+    }
+}
+
+pub fn generate_installation_uuid() -> String {
+    use web_time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let seed1 = now.as_nanos();
+    let ptr = &now as *const _ as usize as u128;
+    let combined = seed1 ^ (ptr << 32) ^ 0x9e3779b97f4a7c15;
+
+    format!(
+        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
+        (combined & 0xffffffff) as u32,
+        ((combined >> 32) & 0xffff) as u16,
+        ((combined >> 48) & 0x0fff) as u16,
+        (((combined >> 60) & 0x3fff) | 0x8000) as u16,
+        (combined >> 64) as u64 & 0xffffffffffff
+    )
+}
+
 /// Central UniCraft application settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UniCraftConfig {
@@ -199,6 +267,7 @@ pub struct UniCraftConfig {
     pub navigation: NavigationConfig,
     pub ai_assistant: AiAssistantConfig,
     pub projects: ProjectsFilesConfig,
+    pub telemetry: TelemetryConfig,
     #[serde(default)]
     pub recent_files: Vec<RecentFileItem>,
 }
@@ -230,6 +299,7 @@ impl Default for UniCraftConfig {
             navigation: NavigationConfig::default(),
             ai_assistant: AiAssistantConfig::default(),
             projects: ProjectsFilesConfig::default(),
+            telemetry: TelemetryConfig::default(),
             recent_files: Vec::new(),
         }
     }

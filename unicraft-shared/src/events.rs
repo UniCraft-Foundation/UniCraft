@@ -54,9 +54,15 @@ impl WorkspaceType {
             WorkspaceType::MCAD => "3D Solid & Parametric Mechanical CAD",
             WorkspaceType::ECAD => "Schematics & Multi-layer PCB Layout",
             WorkspaceType::SIM => "FEA, FEM & Multiphysics Simulation",
-            WorkspaceType::CAM => "Computer-Aided Manufacturing. CNC machining, toolpath generation, process planning, machining simulation, and G-code generation.",
-            WorkspaceType::Data => "Data analysis and 2D/3D scientific visualization. Engineering data exploration, 2D/3D visualization, and post-processing.",
-            WorkspaceType::TREE => "Version Control. Integrated project and engineering-document version control, revision tracking, comparison, branching, and merging.",
+            WorkspaceType::CAM => {
+                "Computer-Aided Manufacturing. CNC machining, toolpath generation, process planning, machining simulation, and G-code generation."
+            }
+            WorkspaceType::Data => {
+                "Data analysis and 2D/3D scientific visualization. Engineering data exploration, 2D/3D visualization, and post-processing."
+            }
+            WorkspaceType::TREE => {
+                "Version Control. Integrated project and engineering-document version control, revision tracking, comparison, branching, and merging."
+            }
         }
     }
 
