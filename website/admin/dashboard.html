@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UniCraft Foundation — Telemetry & Geographic Analytics Dashboard</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/branding/unicraft-icon.svg">
+  <link rel="stylesheet" href="dashboard.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+
+  <!-- Top Header Navigation -->
+  <header class="dashboard-header">
+    <div class="brand-section">
+      <img src="../assets/branding/unicraft-logo-dark.svg" alt="UniCraft Logo" height="28">
+      <span class="brand-title">Telemetry & Analytics</span>
+      <span class="badge-foundation">Foundation Administration</span>
+    </div>
+
+    <div class="header-controls">
+      <select id="time-range-select" aria-label="Select Date Range Filter">
+        <option value="24h">Last 24 Hours</option>
+        <option value="7d">Last 7 Days</option>
+        <option value="30d" selected>Last 30 Days</option>
+        <option value="90d">Last 90 Days</option>
+        <option value="12m">Last 12 Months</option>
+      </select>
+
+      <select id="platform-select" aria-label="Select Platform Filter">
+        <option value="all">All Platforms (Desktop & Web)</option>
+        <option value="desktop">Desktop Application Only</option>
+        <option value="web">Web Application / Browser Only</option>
+      </select>
+
+      <button id="refresh-btn" title="Refresh Telemetry Data">🔄 Refresh</button>
+      <button id="export-csv-btn" class="btn-primary">📥 Export Aggregated CSV</button>
+    </div>
+  </header>
+
+  <!-- Main Content Container -->
+  <main class="dashboard-container">
+
+    <!-- Top Key Indicators -->
+    <section class="metrics-grid">
+      <div class="metric-card">
+        <span class="metric-label">Active Installations</span>
+        <span class="metric-value" id="metric-total-inst">—</span>
+        <span class="metric-subtext">Total Anonymous Devices</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Daily Active Users (DAU)</span>
+        <span class="metric-value" id="metric-dau">—</span>
+        <span class="metric-subtext">Last 24h Activity</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Monthly Active (MAU)</span>
+        <span class="metric-value" id="metric-mau">—</span>
+        <span class="metric-subtext">Last 30d Active Community</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Total Sessions</span>
+        <span class="metric-value" id="metric-sessions">—</span>
+        <span class="metric-subtext">Engagement Batches</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Crash-Free Rate</span>
+        <span class="metric-value" id="metric-crash-free">—</span>
+        <span class="metric-subtext" style="color: #10B981;">Target &gt; 99.0%</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Avg Session Duration</span>
+        <span class="metric-value" id="metric-avg-duration">—</span>
+        <span class="metric-subtext">Work Session Length</span>
+      </div>
+    </section>
+
+    <!-- Map & Country Stats Section -->
+    <section class="section-grid">
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Global Geographic Distribution & Adoption Map</span>
+          <span style="font-size: 12px; color: var(--text-muted);">Privacy-Preserving Edge Country Resolution</span>
+        </div>
+        <div class="map-container">
+          <canvas id="world-map-canvas"></canvas>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Country Breakdown</span>
+          <input type="text" id="country-search-input" aria-label="Search country" placeholder="Search country..." style="padding: 4px 10px; font-size: 12px; width: 140px;">
+        </div>
+        <div class="table-wrapper" style="max-height: 340px; overflow-y: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Country</th>
+                <th>ISO</th>
+                <th>Installations</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="country-table-body">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Localization Priority Engine & Module Adoption -->
+    <section class="section-grid">
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Localization Priority Engine</span>
+          <span style="font-size: 12px; color: var(--text-muted);">Translational Demand Scoring Algorithm</span>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Language</th>
+                <th>Active Devices</th>
+                <th>Country Spread</th>
+                <th>Priority Score</th>
+                <th>Localization Recommendation</th>
+              </tr>
+            </thead>
+            <tbody id="language-table-body">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Module Adoption Breakdown</span>
+        </div>
+        <div id="module-adoption-container">
+          <!-- Dynamically populated progress bars -->
+        </div>
+        <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+          <span style="font-size: 12px; color: var(--text-muted); font-weight: 600;">PERFORMANCE & LATENCY PERCENTILES</span>
+          <div id="perf-percentiles" style="margin-top: 8px;">
+            <!-- Dynamically populated -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script src="dashboard.js"></script>
+</body>
+</html>
