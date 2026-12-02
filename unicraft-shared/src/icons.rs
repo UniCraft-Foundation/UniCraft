@@ -42,7 +42,7 @@ pub fn get_or_load_icon_texture(
         WorkspaceType::ECAD => SVG_ECAD,
         WorkspaceType::SIM => SVG_SIM,
         WorkspaceType::CAM => SVG_CAM,
-        WorkspaceType::Data => SVG_DATA,
+        WorkspaceType::DATA => SVG_DATA,
         WorkspaceType::TREE => SVG_TREE,
     };
 
@@ -67,7 +67,7 @@ pub fn draw_workspace_icon_fallback(
         WorkspaceType::ECAD => Color32::from_rgb(64, 140, 240),
         WorkspaceType::SIM => Color32::from_rgb(0, 190, 165),
         WorkspaceType::CAM => Color32::from_rgb(220, 140, 40),
-        WorkspaceType::Data => Color32::from_rgb(245, 165, 36),
+        WorkspaceType::DATA => Color32::from_rgb(245, 165, 36),
         WorkspaceType::TREE => Color32::from_rgb(46, 160, 67),
     };
 
@@ -287,7 +287,7 @@ pub fn module_switcher_pills(
             WorkspaceType::ECAD => ("ws:ECAD", "pcbcraft"),
             WorkspaceType::SIM => ("ws:SIM", "fieldcraft"),
             WorkspaceType::CAM => ("ws:CAM", "gear"),
-            WorkspaceType::Data => ("ws:Data", "chart"),
+            WorkspaceType::DATA => ("ws:Data", "chart"),
             WorkspaceType::TREE => ("ws:TREE", "branch"),
         };
 
@@ -302,7 +302,7 @@ pub fn module_switcher_pills(
             WorkspaceType::ECAD => "Switch to ECAD Workspace",
             WorkspaceType::SIM => "Switch to SIM Workspace",
             WorkspaceType::CAM => "CAM — Computer-Aided Manufacturing (Planned)",
-            WorkspaceType::Data => "Data — Data Analysis & Scientific Visualization (Planned)",
+            WorkspaceType::DATA => "Data — Data Analysis & Scientific Visualization (Planned)",
             WorkspaceType::TREE => "TREE — Version Control (Planned)",
         };
 

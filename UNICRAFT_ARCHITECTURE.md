@@ -22,7 +22,7 @@ UniCraft adopts a monolithic modular workspace architecture in Rust, uniting ind
    - Integrates Wgpu render state pipelines (`view_windows::prepare`, `view_windows::show`, `retain_view_pictures`) for GPU-accelerated 3D MCAD rendering.
 2. **Shared Foundation (`unicraft-shared/`)**:
 
-   - `WorkspaceType`: Enumeration of `MCAD`, `ECAD`, `SIM`, `CAM`, `Data`, `TREE`.
+   - `WorkspaceType`: Enumeration of `MCAD`, `ECAD`, `SIM`, `CAM`, `DATA`, `TREE`.
    - `UniCraftConfig`: Persistent TOML/JSON configuration store for user preferences, appearance, grid settings, typography, and active workspace state.
    - Vector SVG icon rendering pipeline (`draw_workspace_icon`) powered by `resvg` and `tiny-skia`.
 3. **Workspace Switcher & Lifecycle (`unicraft/src/navigation/`, `unicraft/src/workspace/`)**:

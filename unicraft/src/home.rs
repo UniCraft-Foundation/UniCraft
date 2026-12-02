@@ -52,7 +52,7 @@ pub const SAMPLES: &[SampleProject] = &[
     },
     SampleProject {
         name: "3D Stress Tensor Field",
-        workspace: WorkspaceType::Data,
+        workspace: WorkspaceType::DATA,
         description: "Scientific visualization and post-processing of FEA stress tensor fields.",
         path: None,
     },

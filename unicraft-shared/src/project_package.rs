@@ -92,7 +92,7 @@ impl UcrfPackageBuilder {
             WorkspaceType::ECAD => "ecad",
             WorkspaceType::SIM => "sim",
             WorkspaceType::CAM => "cam",
-            WorkspaceType::Data => "data",
+            WorkspaceType::DATA => "data",
             WorkspaceType::TREE => "tree",
         };
 

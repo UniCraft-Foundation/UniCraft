@@ -341,7 +341,7 @@ impl UniCraftConfig {
             WorkspaceType::MCAD => self.solidcraft_enabled,
             WorkspaceType::ECAD => self.pcbcraft_enabled,
             WorkspaceType::SIM => self.fieldcraft_enabled,
-            WorkspaceType::CAM | WorkspaceType::Data | WorkspaceType::TREE => true,
+            WorkspaceType::CAM | WorkspaceType::DATA | WorkspaceType::TREE => true,
         }
     }
 }

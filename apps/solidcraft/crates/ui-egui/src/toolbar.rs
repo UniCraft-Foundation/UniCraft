@@ -391,7 +391,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                                 "ECAD" => unicraft_shared::WorkspaceType::ECAD,
                                 "SIM" => unicraft_shared::WorkspaceType::SIM,
                                 "CAM" => unicraft_shared::WorkspaceType::CAM,
-                                "Data" => unicraft_shared::WorkspaceType::Data,
+                                "Data" | "DATA" => unicraft_shared::WorkspaceType::DATA,
                                 "TREE" => unicraft_shared::WorkspaceType::TREE,
                                 _ => unicraft_shared::WorkspaceType::MCAD,
                             };

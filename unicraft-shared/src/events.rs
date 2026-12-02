@@ -13,7 +13,8 @@ pub enum WorkspaceType {
     #[serde(alias = "FieldCraft")]
     SIM,
     CAM,
-    Data,
+    #[serde(alias = "Data", alias = "DATA", alias = "data")]
+    DATA,
     TREE,
 }
 
@@ -23,7 +24,7 @@ impl WorkspaceType {
         WorkspaceType::SIM,
         WorkspaceType::ECAD,
         WorkspaceType::CAM,
-        WorkspaceType::Data,
+        WorkspaceType::DATA,
         WorkspaceType::TREE,
     ];
 
@@ -33,7 +34,7 @@ impl WorkspaceType {
             WorkspaceType::ECAD => "ECAD",
             WorkspaceType::SIM => "SIM",
             WorkspaceType::CAM => "CAM",
-            WorkspaceType::Data => "DATA",
+            WorkspaceType::DATA => "DATA",
             WorkspaceType::TREE => "TREE",
         }
     }
@@ -44,7 +45,7 @@ impl WorkspaceType {
             WorkspaceType::ECAD => "ECAD — Electronic Computer-Aided Design",
             WorkspaceType::SIM => "SIM — Engineering Simulation",
             WorkspaceType::CAM => "CAM — Computer-Aided Manufacturing",
-            WorkspaceType::Data => "Data — Scientific Visualization",
+            WorkspaceType::DATA => "Data — Scientific Visualization",
             WorkspaceType::TREE => "TREE — Version Control",
         }
     }
@@ -57,7 +58,7 @@ impl WorkspaceType {
             WorkspaceType::CAM => {
                 "Computer-Aided Manufacturing. CNC machining, toolpath generation, process planning, machining simulation, and G-code generation."
             }
-            WorkspaceType::Data => {
+            WorkspaceType::DATA => {
                 "Data analysis and 2D/3D scientific visualization. Engineering data exploration, 2D/3D visualization, and post-processing."
             }
             WorkspaceType::TREE => {
@@ -69,7 +70,7 @@ impl WorkspaceType {
     pub fn is_planned(&self) -> bool {
         matches!(
             self,
-            WorkspaceType::CAM | WorkspaceType::Data | WorkspaceType::TREE
+            WorkspaceType::CAM | WorkspaceType::DATA | WorkspaceType::TREE
         )
     }
 }
